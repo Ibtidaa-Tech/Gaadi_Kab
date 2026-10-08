@@ -1,0 +1,19 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - lib/firebase_options.dart
+    # Generated and platform output. `flutter analyze` adds these itself if
+    # they are missing, and prints "Upgrading analysis_options.yaml" when it
+    # does; listing them here keeps it quiet.
+    - build/**
+    - android/**
+    - ios/**
+    - linux/**
+    - macos/**
+    - windows/**
+    - web/**
+
+linter:
+  rules:
+    prefer_single_quotes: true

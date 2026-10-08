@@ -1,0 +1,483 @@
+rules_version = '2';
+
+// Gaadi Kab? security rules - round 1.
+// Deploy: firebase deploy --only firestore --project <your-project-id>
+//
+// Who can do what:
+// - Anyone (even signed out) can READ trips and public driver profiles.
+// - A signed-in person can create/edit ONLY their own driver profile.
+//   Status ('active'/'blocked') can only be changed by an admin.
+// - Only an ACTIVE driver can post or edit trips, and only their own.
+// - Driver phone numbers (drivers/{uid}/private/contact) are readable only
+//   by that driver and admins.
+// - Admins: a document at admins/{uid}, created by hand in the Firebase
+//   console. No client can write to admins.
+// Anything not allowed below is denied.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isTime(v) {
+      return v is string && v.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isVehicleNumber(v) {
+      return v is string && v.matches('^[A-Z0-9]{6,12}$');
+    }
+
+    // Keep in sync with lib/models/vehicle_type.dart
+    function vehicleTypes() {
+      return ['bus', 'jeep', 'van', 'auto', 'erickshaw', 'other'];
+    }
+
+    // One document read. If the profile doesn't exist, get() fails and the
+    // request is denied, which is what we want.
+    function isActiveDriver(uid) {
+      return get(/databases/$(database)/documents/drivers/$(uid)).data.status == 'active';
+    }
+
+    // Optional text field: absent, or a string within the limits.
+    function optStr(m, k, maxLen) {
+      return !(k in m) || isStr(m[k], 0, maxLen);
+    }
+
+    function isDate(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // Traveller activity helpers (round 3, lib/models/activity.dart).
+    function isOwner(d) {
+      return signedIn() && d.uid == request.auth.uid;
+    }
+
+    // Your own entry for one day: id must be {your uid}_{date}.
+    function isOwnDaily(docId, d) {
+      return isOwner(d)
+        && isDate(d.date)
+        && docId == request.auth.uid + '_' + d.date
+        && d.at == request.time
+        && d.v == 1;
+    }
+
+    // The driver who owns a trip may clear the traveller activity under it.
+    // Used when that driver deletes their account, so nothing is orphaned.
+    function ownsTrip(tripId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/trips/$(tripId)).data.driverId
+             == request.auth.uid;
+    }
+
+    function validStopRef(d) {
+      return d.stopIndex is int && d.stopIndex >= 0 && d.stopIndex < 12
+        && isStr(d.place, 1, 60);
+    }
+
+    function validGender(d) {
+      return (d.showGender == true
+              && d.male is int && d.female is int
+              && d.male >= 0 && d.female >= 0
+              && d.male + d.female == d.people)
+        || (d.showGender == false && !('male' in d) && !('female' in d));
+    }
+
+    // Today's status set by the driver (lib/models/live_status.dart).
+    function validLive(l) {
+      return l is map
+        && l.keys().hasOnly(['date', 'state', 'delayMin', 'newTime', 'note', 'at'])
+        && l.keys().hasAll(['date', 'state', 'at'])
+        && l.date is string && l.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && l.state in ['onTime', 'delayed', 'cancelled', 'rescheduled', 'diverted']
+        && (!('delayMin' in l) || (l.delayMin is int && l.delayMin >= 0
+                                   && l.delayMin <= 720))
+        && (!('newTime' in l) || isTime(l.newTime))
+        && optStr(l, 'note', 120)
+        && l.at is timestamp;
+    }
+
+    // ---------- drivers ----------
+    function validDriver(d) {
+      return d.keys().hasOnly(['name', 'vehicleType', 'vehicleLocalName',
+                               'vehicleNumber', 'seats', 'permitConfirmed',
+                               'status', 'createdAt', 'updatedAt', 'v',
+                               'state', 'district'])
+        && optStr(d, 'state', 60)
+        && optStr(d, 'district', 60)
+        && d.keys().hasAll(['name', 'vehicleType', 'vehicleLocalName',
+                            'vehicleNumber', 'seats', 'permitConfirmed',
+                            'status', 'createdAt', 'updatedAt', 'v'])
+        && isStr(d.name, 2, 60)
+        && d.vehicleType in vehicleTypes()
+        && isStr(d.vehicleLocalName, 0, 40)
+        && isVehicleNumber(d.vehicleNumber)
+        && d.seats is int && d.seats >= 1 && d.seats <= 80
+        && d.permitConfirmed == true
+        && d.status in ['active', 'blocked']
+        && d.v == 1;
+    }
+
+    match /drivers/{uid} {
+      allow read: if true;
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && validDriver(request.resource.data)
+        && request.resource.data.status == 'active'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // The driver edits their own profile (not status, not createdAt).
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && resource.data.status == 'active'
+        && validDriver(request.resource.data)
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      // An admin blocks or unblocks a driver.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['active', 'blocked'];
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && docId == 'contact'
+          && request.resource.data.keys().hasOnly(['phone', 'updatedAt'])
+          && request.resource.data.phone is string
+          && request.resource.data.phone.matches('^[6-9][0-9]{9}$')
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // ---------- trips ----------
+    function validTrip(t) {
+      return t.keys().hasOnly(['driverId', 'driverName', 'source',
+                               'vehicleType', 'vehicleLocalName',
+                               'vehicleNumber', 'seats', 'stops', 'stopKeys',
+                               'pairKeys', 'scheduleKind', 'days', 'date',
+                               'timing', 'departTime', 'windowStart',
+                               'windowEnd', 'fare', 'notes', 'active',
+                               'createdAt', 'updatedAt', 'v',
+                               'state', 'district', 'live', 'operatorName',
+                               'claimedBy', 'claimedByTripId',
+                               'districtKeys'])
+        // One key per district the route touches, so browsing a district
+        // finds routes passing through it. At most one per stop.
+        && (!('districtKeys' in t) || (t.districtKeys is list
+              && t.districtKeys.size() <= 12))
+        && (!('claimedBy' in t) || isStr(t.claimedBy, 1, 128))
+        && (!('claimedByTripId' in t) || isStr(t.claimedByTripId, 1, 40))
+        && optStr(t, 'state', 60)
+        && optStr(t, 'district', 60)
+        && optStr(t, 'operatorName', 60)
+        && t.keys().hasAll(['driverId', 'source', 'vehicleType',
+                            'stops', 'stopKeys',
+                            'pairKeys', 'scheduleKind', 'timing', 'active',
+                            'createdAt', 'updatedAt', 'v'])
+        && t.source in ['driver', 'traveller', 'admin']
+        // A driver's own posting carries their name, vehicle number and seat
+        // count. A route somebody else added carries none of those, and must
+        // not carry a live status either - only the driver can say what the
+        // vehicle is doing today.
+        && (t.source == 'driver'
+            ? (isStr(t.driverName, 2, 60)
+               && isVehicleNumber(t.vehicleNumber)
+               && t.seats is int && t.seats >= 1 && t.seats <= 80
+               && (!('live' in t) || validLive(t.live)))
+            : (!('driverName' in t)
+               && !('vehicleNumber' in t)
+               && !('seats' in t)
+               && !('live' in t)))
+        && t.vehicleType in vehicleTypes()
+        && t.stops is list && t.stops.size() >= 2 && t.stops.size() <= 12
+        && t.stopKeys is list && t.stopKeys.size() == t.stops.size()
+        && t.pairKeys is list && t.pairKeys.size() >= 1
+        && t.pairKeys.size() <= 66
+        && ((t.scheduleKind == 'daily' && t.days is list
+               && t.days.size() >= 1 && t.days.size() <= 7)
+            || (t.scheduleKind == 'once' && t.date is string
+               && t.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
+        && ((t.timing == 'fixed' && isTime(t.departTime))
+            || (t.timing == 'whenFull' && isTime(t.windowStart)
+               && isTime(t.windowEnd)))
+        && (!('fare' in t) || t.fare == null
+            || (t.fare is int && t.fare >= 0 && t.fare <= 20000))
+        && (!('notes' in t) || isStr(t.notes, 0, 200))
+        && (!('vehicleLocalName' in t) || isStr(t.vehicleLocalName, 0, 40))
+        && t.active is bool
+        && t.v == 1;
+    }
+
+    match /trips/{tripId} {
+      allow read: if true;
+
+      // Who may save a trip of each kind. 'driverId' always holds the uid of
+      // whoever owns the entry, so ownership works the same for both.
+      //  - 'driver'    : only an active, unblocked driver, for themselves.
+      //  - 'traveller' : any signed-in person, adding a route they know.
+      //  - 'admin'     : only an administrator, seeding a known timetable.
+      function mayAuthor(source) {
+        return (source == 'driver' && isActiveDriver(request.auth.uid))
+          || source == 'traveller'
+          || (source == 'admin' && isAdmin());
+      }
+
+      allow create: if signedIn()
+        && request.resource.data.driverId == request.auth.uid
+        && mayAuthor(request.resource.data.source)
+        && validTrip(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if signedIn()
+        && resource.data.driverId == request.auth.uid
+        && request.resource.data.driverId == resource.data.driverId
+        // The kind of a trip can never change, so an unverified route
+        // cannot be relabelled as a driver's own posting.
+        && request.resource.data.source == resource.data.source
+        && mayAuthor(resource.data.source)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && validTrip(request.resource.data);
+
+      // An admin hides a reported listing, or puts it back. Only 'active'
+      // and the timestamp may change, so an admin cannot quietly rewrite
+      // somebody's timings or put their own name on a listing.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['active', 'updatedAt'])
+        && request.resource.data.active is bool
+        && request.resource.data.updatedAt == request.time;
+
+      // ---------- a driver claiming an unverified route (round 8) ----------
+      // A driver whose vehicle somebody else listed posts their own trip and
+      // then hides that route. They may ONLY hide it, and only by naming a
+      // trip of their own that starts and ends in the same two places - so
+      // this is not a way to hide a rival's listing. Three get()s on one
+      // document, well inside the ten a request is allowed.
+      function sameEnds(mine, theirs) {
+        return mine.size() >= 2 && theirs.size() >= 2
+          && mine[0] == theirs[0]
+          && mine[mine.size() - 1] == theirs[theirs.size() - 1];
+      }
+
+      function claimedWithOwnTrip(ref) {
+        return exists(ref)
+          && get(ref).data.driverId == request.auth.uid
+          && get(ref).data.source == 'driver'
+          && sameEnds(get(ref).data.stopKeys, resource.data.stopKeys);
+      }
+
+      allow update: if isActiveDriver(request.auth.uid)
+        // Only an unverified route that is still showing can be claimed.
+        && resource.data.source != 'driver'
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['active', 'claimedBy', 'claimedByTripId', 'updatedAt'])
+        && request.resource.data.active == false
+        && request.resource.data.claimedBy == request.auth.uid
+        && request.resource.data.claimedByTripId is string
+        && request.resource.data.updatedAt == request.time
+        && claimedWithOwnTrip(/databases/$(database)/documents/trips/$(request.resource.data.claimedByTripId));
+
+      // Whoever added a trip may remove it; so may an administrator.
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.driverId == request.auth.uid);
+
+      // ---------- traveller activity (round 3) ----------
+      // One document per person per trip per day ({uid}_{date}); fares one
+      // per person per trip ({uid}). Everyone can read; you can write or
+      // delete only your own; admins can delete any.
+
+      match /reports/{reportId} {
+        allow read: if true;
+        allow create, update: if isOwnDaily(reportId, request.resource.data)
+          && request.resource.data.keys().hasOnly(['uid', 'date', 'kind',
+                                                   'stopIndex', 'place',
+                                                   'at', 'v'])
+          && request.resource.data.kind in ['waiting', 'came', 'notCame']
+          && validStopRef(request.resource.data);
+        allow delete: if isOwner(resource.data) || ownsTrip(tripId) || isAdmin();
+      }
+
+      // Gender counts exist only when showGender is true (the passenger
+      // chose to share them); otherwise the fields must be absent.
+      match /joins/{joinId} {
+        allow read: if true;
+        allow create, update: if isOwnDaily(joinId, request.resource.data)
+          && request.resource.data.keys().hasOnly(['uid', 'date', 'people',
+                                                   'stopIndex', 'place',
+                                                   'showGender', 'male',
+                                                   'female', 'at', 'v'])
+          && request.resource.data.people is int
+          && request.resource.data.people >= 1
+          && request.resource.data.people <= 10
+          && validStopRef(request.resource.data)
+          && request.resource.data.showGender is bool
+          && validGender(request.resource.data);
+        allow delete: if isOwner(resource.data) || ownsTrip(tripId) || isAdmin();
+      }
+
+      match /fares/{fareId} {
+        allow read: if true;
+        allow create, update: if signedIn()
+          && fareId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'amount',
+                                                   'fromIndex', 'toIndex',
+                                                   'fromPlace', 'toPlace',
+                                                   'date', 'at', 'v'])
+          && request.resource.data.amount is int
+          && request.resource.data.amount >= 1
+          && request.resource.data.amount <= 20000
+          && request.resource.data.fromIndex is int
+          && request.resource.data.toIndex is int
+          && request.resource.data.fromIndex >= 0
+          && request.resource.data.toIndex > request.resource.data.fromIndex
+          && request.resource.data.toIndex < 12
+          && isStr(request.resource.data.fromPlace, 1, 60)
+          && isStr(request.resource.data.toPlace, 1, 60)
+          && isDate(request.resource.data.date)
+          && request.resource.data.at == request.time
+          && request.resource.data.v == 1;
+        allow delete: if isOwner(resource.data) || ownsTrip(tripId) || isAdmin();
+      }
+    }
+
+    // ---------- places (suggestions) ----------
+    // places/{name|state|district}: every place drivers have used.
+    // Anyone can read (suggestions work signed out); only active drivers
+    // write; only admins delete.
+    match /places/{placeId} {
+      allow read: if true;
+      allow create, update: if signedIn()
+        && isActiveDriver(request.auth.uid)
+        && request.resource.data.keys().hasOnly(['name', 'key', 'state',
+                                                 'district', 'updatedAt', 'v'])
+        && isStr(request.resource.data.name, 1, 60)
+        && isStr(request.resource.data['key'], 1, 60)
+        && isStr(request.resource.data.state, 0, 60)
+        && isStr(request.resource.data.district, 0, 60)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.v == 1;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- consent records (round 4) ----------
+    // Proof that a person accepted a numbered version of the Terms and
+    // Privacy Policy. Only that person and an admin can read it. It is
+    // deleted together with the account, subject to the retention period
+    // described in the Privacy Policy.
+    match /consents/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['version', 'acceptedAt', 'v'])
+        && request.resource.data.version is int
+        && request.resource.data.version >= 1
+        && request.resource.data.acceptedAt == request.time
+        && request.resource.data.v == 1;
+      allow delete: if signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // ---------- complaints about a listing (round 6) ----------
+    // `complaints/{uid}__{tripId}` — somebody reporting a listing as wrong,
+    // fake, unsafe, or as showing another person's private information.
+    //
+    // NOT the same thing as `trips/{tripId}/reports/{...}`, which is a
+    // traveller saying what is happening at a stop today and is public. A
+    // complaint is private: only the person who filed it and an admin can
+    // read it, so the driver never learns who reported them.
+    function complaintReasons() {
+      return ['wrongTiming', 'notRunning', 'doesNotExist', 'wrongFare',
+              'unsafe', 'personalInfo', 'duplicate', 'spam', 'other'];
+    }
+
+    function validComplaint(c) {
+      return c.keys().hasOnly(['uid', 'tripId', 'driverId', 'source',
+                               'reason', 'details', 'status', 'at', 'v',
+                               'fromPlace', 'toPlace'])
+        && c.keys().hasAll(['uid', 'tripId', 'reason', 'status', 'at', 'v'])
+        && c.uid == request.auth.uid
+        && isStr(c.tripId, 1, 40)
+        // 0 allowed: a malformed old trip with no driverId must still be
+        // reportable, or the one listing most in need of a report is the one
+        // nobody can report.
+        && (!('driverId' in c) || isStr(c.driverId, 0, 128))
+        && (!('source' in c) || c.source in ['driver', 'traveller', 'admin'])
+        && c.reason in complaintReasons()
+        && (!('fromPlace' in c) || isStr(c.fromPlace, 1, 60))
+        && (!('toPlace' in c) || isStr(c.toPlace, 1, 60))
+        && (!('details' in c) || isStr(c.details, 1, 300))
+        // Only an admin moves a complaint on from 'open', so somebody cannot
+        // file one already marked as dealt with.
+        && c.status == 'open'
+        && c.at == request.time
+        && c.v == 1;
+    }
+
+    match /complaints/{complaintId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      // The id ties a complaint to one person and one trip, so reporting the
+      // same listing again replaces the old entry instead of filling the
+      // queue with copies.
+      allow create, update: if signedIn()
+        && complaintId == request.auth.uid + '__' + request.resource.data.tripId
+        && validComplaint(request.resource.data);
+
+      // An admin marks a complaint dealt with. Only 'status' may change, so
+      // the record of what was reported, by whom and when stays as filed.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status'])
+        && request.resource.data.status in ['open', 'done'];
+
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // ---------- collection group reads (round 4) ----------
+    // "Delete my account" finds what a person posted on OTHER people's trips
+    // with a collection group query. Those queries are only allowed by a rule
+    // that matches the collection group itself, so these three are needed in
+    // addition to the nested rules above. They grant nothing new: reports,
+    // joins and fares are already public to read. Writing and deleting still
+    // go through the nested rules.
+    match /{path=**}/reports/{reportId} {
+      allow read: if true;
+    }
+    match /{path=**}/joins/{joinId} {
+      allow read: if true;
+    }
+    match /{path=**}/fares/{fareId} {
+      allow read: if true;
+    }
+
+    // ---------- admins ----------
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+  }
+}

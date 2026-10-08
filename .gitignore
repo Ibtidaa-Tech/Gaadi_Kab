@@ -1,0 +1,60 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+
+# Symbolication / obfuscation
+app.*.symbols
+app.*.map.json
+
+# Android build output
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# ---- Secrets and signing: never commit ----
+# Release signing
+*.jks
+*.keystore
+**/android/key.properties
+# Firebase admin / service-account keys (only ever used on a server)
+*service-account*.json
+*-firebase-adminsdk-*.json
+.env
+.env.*
+
+# Firebase client config. Not secret by Google's rules, but kept out of a
+# PUBLIC repo to avoid key-scanner alerts. Anyone cloning runs
+# `flutterfire configure` to regenerate both files.
+/android/app/google-services.json
+/lib/firebase_options.dart
+
+# Firebase CLI local state
+.firebase/
+firebase-debug.log
+firestore-debug.log
