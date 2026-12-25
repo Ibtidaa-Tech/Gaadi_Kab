@@ -52,9 +52,7 @@ class _DriverProfileFormState extends State<DriverProfileForm> {
     _localName = TextEditingController(text: e?.vehicleLocalName ?? '');
     _vehicleNumber = TextEditingController(text: e?.vehicleNumber ?? '');
     _type = e?.vehicleType ?? VehicleType.auto;
-    _seats = TextEditingController(
-      text: '${e?.seats ?? _type.defaultSeats}',
-    );
+    _seats = TextEditingController(text: '${e?.seats ?? _type.defaultSeats}');
     _permit = e != null; // existing drivers already confirmed
     _area = e?.area ?? Area.empty;
     if (e != null) _loadPhone();
@@ -193,9 +191,8 @@ class _DriverProfileFormState extends State<DriverProfileForm> {
               hintText: s.vehicleNumberHint,
             ),
             textCapitalization: TextCapitalization.characters,
-            validator: (v) => vehicleNumberPattern.hasMatch(
-                  normaliseVehicleNumber(v ?? ''),
-                )
+            validator: (v) =>
+                vehicleNumberPattern.hasMatch(normaliseVehicleNumber(v ?? ''))
                 ? null
                 : s.invalidVehicleNumber,
           ),

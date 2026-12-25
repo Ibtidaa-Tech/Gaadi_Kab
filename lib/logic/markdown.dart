@@ -148,7 +148,8 @@ List<MdBlock> parseMarkdown(String source) {
       while (j < lines.length) {
         final next = lines[j];
         final nextTrimmed = next.trim();
-        final isContinuation = next.startsWith(' ') &&
+        final isContinuation =
+            next.startsWith(' ') &&
             nextTrimmed.isNotEmpty &&
             !_bullet.hasMatch(nextTrimmed) &&
             !_numbered.hasMatch(nextTrimmed);

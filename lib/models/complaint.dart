@@ -113,9 +113,8 @@ class Complaint {
   final String toPlace;
 
   /// "Pupri → Patna", or the trip id when the places were not copied in.
-  String get route => (fromPlace.isEmpty || toPlace.isEmpty)
-      ? tripId
-      : '$fromPlace → $toPlace';
+  String get route =>
+      (fromPlace.isEmpty || toPlace.isEmpty) ? tripId : '$fromPlace → $toPlace';
 
   factory Complaint.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? const <String, dynamic>{};
@@ -126,8 +125,8 @@ class Complaint {
       tripId: (d['tripId'] as String?) ?? '',
       driverId: (d['driverId'] as String?) ?? '',
       source: tripSourceFrom(d['source'] as String?),
-      reason: complaintReasonFrom(d['reason'] as String?) ??
-          ComplaintReason.other,
+      reason:
+          complaintReasonFrom(d['reason'] as String?) ?? ComplaintReason.other,
       details: (d['details'] as String?) ?? '',
       status: (d['status'] as String?) ?? ComplaintStatus.open,
       at: at is Timestamp ? at.toDate() : null,
@@ -160,8 +159,7 @@ class ComplaintDraft {
     if (details.trim().isNotEmpty) 'details': details.trim(),
     // Copied in so the admin queue can show what the complaint is about
     // without reading the trip. Trimmed to the 60 the rules allow.
-    if (trip.fromPlace.trim().isNotEmpty)
-      'fromPlace': _short(trip.fromPlace),
+    if (trip.fromPlace.trim().isNotEmpty) 'fromPlace': _short(trip.fromPlace),
     if (trip.toPlace.trim().isNotEmpty) 'toPlace': _short(trip.toPlace),
   };
 

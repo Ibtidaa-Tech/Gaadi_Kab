@@ -1,13 +1,11 @@
 /// Place-name matching.
 ///
-/// Drivers type place names as free text, so search matches on a
-/// normalised key: lower-case, with spaces, punctuation and symbols removed.
-/// "Pupri", " pupri ", "PU-PRI" all become "pupri".
-/// Latin letters, digits and Devanagari are kept, so "पुपरी" stays "पुपरी".
-/// Known limit: "Pupri" and "पुपरी" are different keys (different scripts).
+/// A plain key: lower-case, with spaces, punctuation and symbols removed.
+/// Used for states, districts and exact comparisons. Searching goes by sound
+/// instead, across scripts: see engine/sound.dart.
 library;
 
-final RegExp _notKeyChars = RegExp(r'[^a-z0-9ऀ-ॿ]');
+final RegExp _notKeyChars = RegExp(r'[^a-z0-9ऀ-ॿ؀-ۿ]');
 
 String placeKey(String input) =>
     input.trim().toLowerCase().replaceAll(_notKeyChars, '');
@@ -30,10 +28,6 @@ List<String> pairKeysFor(List<String> stopKeys) {
   }
   return pairs.toList();
 }
-
-/// Search key for a traveller's "from" and "to" text.
-String searchPairKey(String from, String to) =>
-    pairKey(placeKey(from), placeKey(to));
 
 /// The key stored in a trip's `districtKeys` for one state + district:
 /// "bihar|sitamarhi". Empty when either part is missing, so an incomplete

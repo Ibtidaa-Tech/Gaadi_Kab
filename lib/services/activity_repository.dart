@@ -30,9 +30,10 @@ class ActivityRepository {
           .limit(dayLimit)
           .snapshots()
           .map(
-            (snap) => [
-              for (final d in snap.docs) PassengerReport.fromMap(d.data()),
-            ].whereType<PassengerReport>().toList(),
+            (snap) =>
+                [for (final d in snap.docs) PassengerReport.fromMap(d.data())]
+                    .whereType<PassengerReport>()
+                    .toList(),
           );
 
   Future<bool> setReport(String tripId, PassengerReport r) => commitWrite(
@@ -53,9 +54,10 @@ class ActivityRepository {
           .limit(dayLimit)
           .snapshots()
           .map(
-            (snap) => [
-              for (final d in snap.docs) JoinIntent.fromMap(d.data()),
-            ].whereType<JoinIntent>().toList(),
+            (snap) =>
+                [for (final d in snap.docs) JoinIntent.fromMap(d.data())]
+                    .whereType<JoinIntent>()
+                    .toList(),
           );
 
   Future<bool> setJoin(String tripId, JoinIntent j) => commitWrite(
@@ -75,9 +77,10 @@ class ActivityRepository {
       .limit(fareLimit)
       .snapshots()
       .map(
-        (snap) => [
-          for (final d in snap.docs) FareReport.fromMap(d.data()),
-        ].whereType<FareReport>().toList(),
+        (snap) =>
+            [for (final d in snap.docs) FareReport.fromMap(d.data())]
+                .whereType<FareReport>()
+                .toList(),
       );
 
   Future<bool> setFare(String tripId, FareReport f) => commitWrite(

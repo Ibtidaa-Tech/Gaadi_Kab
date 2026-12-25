@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../engine/sound.dart';
 import '../logic/place_key.dart';
 import '../models/area.dart';
 import '../models/place_suggestion.dart';
@@ -46,9 +47,8 @@ class IndiaPlaces {
     for (final row in data['places'] as List<dynamic>) {
       final r = row as List<dynamic>;
       final name = r[0] as String;
-      places.add(_Place(placeKey(name), name, (r[1] as num).toInt()));
+      places.add(_Place(name, (r[1] as num).toInt()));
     }
-    places.sort((a, b) => a.key.compareTo(b.key));
     return IndiaPlaces._(
       (data['asOf'] as String?) ?? '',
       List<String>.unmodifiable(states),
@@ -62,7 +62,7 @@ class IndiaPlaces {
   /// State / UT names, sorted.
   final List<String> states;
   final List<_District> _districts;
-  final List<_Place> _places; // sorted by key
+  final List<_Place> _places;
 
   int indexOfState(String name) {
     final k = placeKey(name);
@@ -75,34 +75,42 @@ class IndiaPlaces {
       if (d.stateIndex == stateIndex) d.name,
   ];
 
-  /// Towns and districts whose name starts with [key] (a placeKey),
-  /// at most [limit]. Uses binary search on the sorted list.
-  List<PlaceSuggestion> match(String key, {int limit = 6}) {
-    if (key.isEmpty || _places.isEmpty) return const [];
-    var lo = 0;
-    var hi = _places.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (_places[mid].key.compareTo(key) < 0) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
+  /// Towns and districts that sound like what was typed, best first.
+  List<PlaceSuggestion> match(SoundQuery q, {int limit = 6}) {
+    if (q.sound.isEmpty) return const [];
+    final found = <(int, _Place)>[];
+    var top = 0;
+    for (final p in _places) {
+      final score = p.index.score(q);
+      if (score > 0) found.add((score, p));
+      if (score > top) top = score;
+    }
+    if (top <= 45) {
+      // Nothing that fits well: perhaps a spelling mistake.
+      found.clear();
+      for (final p in _places) {
+        final score = q.near(p.name, p.index);
+        if (score > 0) found.add((score, p));
       }
     }
-    final out = <PlaceSuggestion>[];
-    for (var i = lo; i < _places.length && out.length < limit; i++) {
-      final p = _places[i];
-      if (!p.key.startsWith(key)) break;
-      final d = _districts[p.districtIndex];
-      out.add(
-        PlaceSuggestion(
-          name: p.name,
-          area: Area(state: states[d.stateIndex], district: d.name),
-          posted: false,
-        ),
-      );
-    }
-    return out;
+    found.sort((a, b) {
+      if (a.$1 != b.$1) return b.$1 - a.$1;
+      final d = a.$2.name.length - b.$2.name.length;
+      return d != 0 ? d : a.$2.name.compareTo(b.$2.name);
+    });
+    return [
+      for (final (score, p) in found.take(limit))
+        if (score * 2 >= found.first.$1) _suggestion(p),
+    ];
+  }
+
+  PlaceSuggestion _suggestion(_Place p) {
+    final d = _districts[p.districtIndex];
+    return PlaceSuggestion(
+      name: p.name,
+      area: Area(state: states[d.stateIndex], district: d.name),
+      posted: false,
+    );
   }
 }
 
@@ -113,8 +121,8 @@ class _District {
 }
 
 class _Place {
-  const _Place(this.key, this.name, this.districtIndex);
-  final String key;
+  _Place(this.name, this.districtIndex);
+  late final SoundIndex index = SoundIndex(name);
   final String name;
   final int districtIndex;
 }

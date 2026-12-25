@@ -4,19 +4,17 @@ library;
 
 enum ScheduleKind { daily, once }
 
-enum TimingKind { fixed, whenFull }
+/// Leaves at a set time, leaves when full, or comes every few minutes.
+enum TimingKind { fixed, whenFull, frequent }
 
 ScheduleKind scheduleKindFrom(String? value) =>
     value == 'once' ? ScheduleKind.once : ScheduleKind.daily;
 
 TimingKind timingKindFrom(String? value) =>
-    value == 'whenFull' ? TimingKind.whenFull : TimingKind.fixed;
+    TimingKind.values.asNameMap()[value] ?? TimingKind.fixed;
 
 String scheduleKindValue(ScheduleKind k) =>
     k == ScheduleKind.once ? 'once' : 'daily';
-
-String timingKindValue(TimingKind k) =>
-    k == TimingKind.whenFull ? 'whenFull' : 'fixed';
 
 /// 'YYYY-MM-DD' for a local date.
 String isoDate(DateTime d) =>
@@ -58,22 +56,4 @@ int? minutesOf(String? value) {
   if (value == null || !hhmmPattern.hasMatch(value)) return null;
   final parts = value.split(':');
   return int.parse(parts[0]) * 60 + int.parse(parts[1]);
-}
-
-/// '07:05' -> '7:05 AM', '19:30' -> '7:30 PM'. Invalid input is returned as is.
-String displayTime(String? value) {
-  final m = minutesOf(value);
-  if (m == null) return value ?? '';
-  final h24 = m ~/ 60;
-  final min = m % 60;
-  final suffix = h24 < 12 ? 'AM' : 'PM';
-  var h12 = h24 % 12;
-  if (h12 == 0) h12 = 12;
-  return '$h12:${min.toString().padLeft(2, '0')} $suffix';
-}
-
-/// 'YYYY-MM-DD' -> 'DD/MM/YYYY' for display.
-String displayDate(String? iso) {
-  if (iso == null || iso.length != 10) return iso ?? '';
-  return '${iso.substring(8, 10)}/${iso.substring(5, 7)}/${iso.substring(0, 4)}';
 }

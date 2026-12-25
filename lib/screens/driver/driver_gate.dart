@@ -8,10 +8,8 @@ import '../../models/driver_profile.dart';
 import '../../models/trip.dart';
 import '../../services/auth_service.dart';
 import '../../services/driver_repository.dart';
-import '../../services/settings_service.dart';
 import '../../services/trip_repository.dart';
 import '../../ui/errors.dart';
-import '../../widgets/language_toggle.dart';
 import '../../widgets/trip_card.dart';
 import '../trip_detail_screen.dart';
 import 'driver_profile_form.dart';
@@ -29,7 +27,8 @@ class DriverGate extends StatefulWidget {
 
 class _DriverGateState extends State<DriverGate> {
   // Held in state so rebuilds don't re-subscribe.
-  late final Stream<User?> _authStream = AuthService.instance.authStateChanges();
+  late final Stream<User?> _authStream = AuthService.instance
+      .authStateChanges();
 
   @override
   Widget build(BuildContext context) {
@@ -84,10 +83,7 @@ class _SignInViewState extends State<_SignInView> {
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(s.signInTitle),
-        actions: const [LanguageToggle()],
-      ),
+      appBar: AppBar(title: Text(s.signInTitle)),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -127,8 +123,8 @@ class _DriverArea extends StatefulWidget {
 }
 
 class _DriverAreaState extends State<_DriverArea> {
-  late final Stream<DriverProfile?> _profileStream =
-      DriverRepository.instance.watch(widget.user.uid);
+  late final Stream<DriverProfile?> _profileStream = DriverRepository.instance
+      .watch(widget.user.uid);
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +157,7 @@ class _DriverAreaState extends State<_DriverArea> {
           return Scaffold(
             appBar: AppBar(
               title: Text(s.registerAsDriver),
-              actions: const [LanguageToggle(), _SignOutButton()],
+              actions: const [_SignOutButton()],
             ),
             body: DriverProfileForm(
               uid: widget.user.uid,
@@ -216,8 +212,8 @@ class _DriverHome extends StatefulWidget {
 }
 
 class _DriverHomeState extends State<_DriverHome> {
-  late final Stream<List<Trip>> _tripsStream =
-      TripRepository.instance.watchMine(widget.profile.uid);
+  late final Stream<List<Trip>> _tripsStream = TripRepository.instance
+      .watchMine(widget.profile.uid);
 
   void _openForm({Trip? existing}) {
     // Stops are pre-filled with the driver's district, so ask for it first.
@@ -266,14 +262,6 @@ class _DriverHomeState extends State<_DriverHome> {
       appBar: AppBar(
         title: Text(s.myTrips),
         actions: [
-          const LanguageToggle(),
-          // A driver travels as a passenger too, so the way back to search
-          // is on this screen rather than only in the About menu.
-          IconButton(
-            tooltip: s.searchRoutes,
-            icon: const Icon(Icons.search),
-            onPressed: () => SettingsService.saveMode(AppMode.passenger),
-          ),
           IconButton(
             tooltip: s.driverProfile,
             icon: const Icon(Icons.badge_outlined),

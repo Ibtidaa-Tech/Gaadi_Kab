@@ -220,10 +220,7 @@ class _AreaPickerPageState extends State<AreaPickerPage> {
                 ),
                 const SizedBox(height: 16),
               ],
-              AreaPicker(
-                initial: widget.initial,
-                onChanged: (a) => _area = a,
-              ),
+              AreaPicker(initial: widget.initial, onChanged: (a) => _area = a),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: () {

@@ -8,7 +8,8 @@ class Area {
 
   static const Area empty = Area();
 
-  bool get isComplete => state.trim().length >= 2 && district.trim().length >= 2;
+  bool get isComplete =>
+      state.trim().length >= 2 && district.trim().length >= 2;
 
   /// "Sitamarhi, Bihar" (or whichever part is known).
   String get label {

@@ -1,4 +1,4 @@
-"""Builds assets/india_places.json (states, districts, towns) for Gaadi Kab?.
+"""Builds assets/india_places.json (states, districts, towns) for GaadiTime.
 
 Source: LGD (Local Government Directory, Govt of India) exports as packaged by
 https://github.com/kalyangupta12/indian-cities-data (MIT), folder

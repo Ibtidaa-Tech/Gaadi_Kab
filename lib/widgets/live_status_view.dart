@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/strings.dart';
+import '../logic/clock.dart';
 import '../logic/schedule.dart';
 import '../models/live_status.dart';
 
@@ -30,7 +31,9 @@ Color liveColor(BuildContext context, LiveState state) {
   return switch (state) {
     LiveState.onTime => scheme.primary,
     LiveState.cancelled => scheme.error,
-    LiveState.delayed || LiveState.rescheduled || LiveState.diverted => Colors.orange.shade800,
+    LiveState.delayed ||
+    LiveState.rescheduled ||
+    LiveState.diverted => Colors.orange.shade800,
   };
 }
 
@@ -61,10 +64,11 @@ class LiveStatusLine extends StatelessWidget {
             children: [
               Text(
                 main,
-                style: (large
-                        ? theme.textTheme.titleMedium
-                        : theme.textTheme.bodyMedium)
-                    ?.copyWith(color: color, fontWeight: FontWeight.w600),
+                style:
+                    (large
+                            ? theme.textTheme.titleMedium
+                            : theme.textTheme.bodyMedium)
+                        ?.copyWith(color: color, fontWeight: FontWeight.w600),
               ),
               if (at != null)
                 Text(

@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../engine/sound.dart';
 import '../logic/place_key.dart';
 import '../logic/schedule.dart';
+import '../logic/trust.dart';
 import '../models/area.dart';
 import '../models/live_status.dart';
 import '../models/trip.dart';
 import '../models/trip_author.dart';
+import 'config_service.dart';
 import 'place_repository.dart';
 import 'write_util.dart';
 
@@ -28,19 +31,66 @@ class TripRepository {
   CollectionReference<Map<String, dynamic>> get _trips =>
       _db.collection('trips');
 
-  /// Active trips that pass [from] and later [to]. Needs the composite index
-  /// in firestore.indexes.json (pairKeys CONTAINS + active).
-  Future<List<Trip>> search(String from, String to) async {
-    final snap = await _trips
-        .where('pairKeys', arrayContains: searchPairKey(from, to))
+  /// Active trips that pass [from] and later [to]. Names match by sound, so
+  /// "Pupri" finds "पुपरी". Trips whose names are only close come separately.
+  /// Needs the composite index in firestore.indexes.json (pairKeys + active).
+  Future<({List<Trip> same, List<Trip> similar})> search(
+    String from,
+    String to, {
+    DateTime? day,
+    bool savedOnly = false,
+  }) async {
+    final keys = <String>{
+      bonesPair(from, to),
+      pairKey(placeKey(from), placeKey(to)), // trips saved by the first version
+    }.toList();
+    final query = _trips
+        .where('pairKeys', arrayContainsAny: keys)
         .where('active', isEqualTo: true)
-        .limit(searchLimit)
-        .get();
-    return rankResults(
+        .limit(searchLimit);
+    final snap = await _read(query, savedOnly);
+    final found = rankResults(
       snap.docs.map(Trip.fromDoc).toList(),
-      placeKey(from),
-      DateTime.now(),
+      from,
+      day ?? DateTime.now(),
     );
+    return splitByName(found, from, to);
+  }
+
+  /// Low data mode reads what this phone already has, and asks the server
+  /// only when there is nothing.
+  Future<QuerySnapshot<Map<String, dynamic>>> _read(
+    Query<Map<String, dynamic>> query,
+    bool savedOnly,
+  ) async {
+    if (savedOnly) {
+      try {
+        final kept = await query.get(const GetOptions(source: Source.cache));
+        if (kept.docs.isNotEmpty) return kept;
+      } catch (_) {
+        // Nothing kept: ask the server.
+      }
+    }
+    return query.get();
+  }
+
+  static ({List<Trip> same, List<Trip> similar}) splitByName(
+    List<Trip> found,
+    String from,
+    String to,
+  ) {
+    final same = <Trip>[];
+    final similar = <Trip>[];
+    for (final t in found) {
+      if (t.serves(from, to)) {
+        same.add(t);
+      } else {
+        final a = t.indexOfPlace(from);
+        final b = t.indexOfPlace(to);
+        if (a >= 0 && b > a) similar.add(t);
+      }
+    }
+    return (same: same, similar: similar);
   }
 
   /// How many routes a district browse reads. Opening the home screen used
@@ -54,14 +104,16 @@ class TripRepository {
   /// Trips saved before round 9 have no `districtKeys` and will not appear
   /// until they are opened and saved again — array-contains cannot match a
   /// field that is not there.
-  Future<List<Trip>> browseDistrict(Area area) async {
+  Future<List<Trip>> browseDistrict(Area area, {bool savedOnly = false}) async {
     final key = districtKey(area.state, area.district);
     if (key.isEmpty) return const [];
-    final snap = await _trips
-        .where('districtKeys', arrayContains: key)
-        .where('active', isEqualTo: true)
-        .limit(browseLimit)
-        .get();
+    final snap = await _read(
+      _trips
+          .where('districtKeys', arrayContains: key)
+          .where('active', isEqualTo: true)
+          .limit(browseLimit),
+      savedOnly,
+    );
     // No "from" to sort by, so the first stop's time is used.
     return rankResults(
       snap.docs.map(Trip.fromDoc).toList(),
@@ -73,32 +125,37 @@ class TripRepository {
   /// Drops trips whose day has passed and puts the rest in the order the
   /// traveller should read them. Separate from [search] so the ordering can
   /// be tested without Firestore.
-  static List<Trip> rankResults(
-    List<Trip> found,
-    String fromKey,
-    DateTime now,
-  ) {
-    final trips = found.where((t) => !t.isPast(now)).toList();
-    // Runs today first, then by time at the traveller's starting place.
-    int sortTime(Trip t) {
-      final i = t.indexOfKey(fromKey);
-      return minutesOf(t.timeAtStop(i)) ??
-          minutesOf(t.windowStart) ??
-          24 * 60;
-    }
+  static List<Trip> rankResults(List<Trip> found, String from, DateTime now) {
+    final drivers = ConfigService.instance.driversOn.value;
+    final trips = found
+        .where((t) => !t.isPast(now) && (drivers || !t.isVerified))
+        .toList();
+    final clock = now.hour * 60 + now.minute;
+    int start(Trip t) => from.isEmpty ? 0 : t.indexOfPlace(from);
+    // Then by time at the traveller's starting place.
+    int sortTime(Trip t) =>
+        t.nextAt(start(t), clock) ??
+        minutesOf(t.timeAtStop(start(t))) ??
+        minutesOf(t.windowStart) ??
+        24 * 60;
 
-    // Cancelled today goes to the bottom.
+    // Still to come today, then already gone, then cancelled, then not today.
     int rank(Trip t) {
-      if (!t.runsOn(now)) return 2;
-      return t.liveOn(now)?.state == LiveState.cancelled ? 1 : 0;
+      if (!t.runsOn(now)) return 3;
+      if (t.liveOn(now)?.state == LiveState.cancelled) return 2;
+      return t.nextAt(start(t), clock) == null ? 1 : 0;
     }
 
     trips.sort((a, b) {
       final ra = rank(a);
       final rb = rank(b);
       if (ra != rb) return ra - rb;
-      // A driver's own posting ranks above a route somebody else added.
+      // A driver's own posting ranks above a route somebody else added, and
+      // a timing people say is wrong goes below the rest.
       if (a.isVerified != b.isVerified) return a.isVerified ? -1 : 1;
+      final wa = trustOf(a, now) == Trust.doubtful;
+      final wb = trustOf(b, now) == Trust.doubtful;
+      if (wa != wb) return wa ? 1 : -1;
       return sortTime(a) - sortTime(b);
     });
     return trips;
@@ -119,10 +176,8 @@ class TripRepository {
   /// whose source is not 'driver'. The adder deletes such a route from the
   /// route's own screen, like anybody else. Filtered after reading, so it
   /// costs nothing extra.
-  Stream<List<Trip>> watchMine(String uid) => _trips
-      .where('driverId', isEqualTo: uid)
-      .snapshots()
-      .map((snap) {
+  Stream<List<Trip>> watchMine(String uid) =>
+      _trips.where('driverId', isEqualTo: uid).snapshots().map((snap) {
         final list = snap.docs
             .map(Trip.fromDoc)
             .where((t) => t.isVerified)
@@ -131,6 +186,21 @@ class TripRepository {
           if (a.active != b.active) return a.active ? -1 : 1;
           return a.fromPlace.compareTo(b.fromPlace);
         });
+        return list;
+      });
+
+  /// Routes this person added because they know them.
+  Stream<List<Trip>> watchAdded(String uid) =>
+      _trips.where('driverId', isEqualTo: uid).snapshots().map((snap) {
+        final list = snap.docs
+            .map(Trip.fromDoc)
+            .where((t) => !t.isVerified)
+            .toList();
+        list.sort(
+          (a, b) => (b.updatedAt ?? DateTime(2100)).compareTo(
+            a.updatedAt ?? DateTime(2100),
+          ),
+        );
         return list;
       });
 
@@ -173,6 +243,7 @@ class TripRepository {
       'departTime',
       'windowStart',
       'windowEnd',
+      'everyMin',
       'driverName',
       'operatorName',
       'vehicleNumber',
@@ -206,7 +277,8 @@ class TripRepository {
 
   /// Removes a trip completely. Used by whoever added an unverified route,
   /// and by an admin.
-  Future<bool> delete(String tripId) => commitWrite(_trips.doc(tripId).delete());
+  Future<bool> delete(String tripId) =>
+      commitWrite(_trips.doc(tripId).delete());
 
   /// One trip by id, or null. Used by the admin screen to open the listing a
   /// complaint is about.

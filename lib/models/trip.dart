@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../engine/sound.dart';
 import '../logic/place_key.dart';
 import '../logic/schedule.dart';
 import 'area.dart';
@@ -24,7 +25,8 @@ class Stop {
   final String? time;
   final Area area;
 
-  String get key => placeKey(place);
+  /// The same for every spelling and script (see engine/sound.dart).
+  String get key => bonesOf(place);
 
   Map<String, dynamic> toMap() => <String, dynamic>{
     'place': place,
@@ -72,6 +74,10 @@ class Trip {
     this.area = Area.empty,
     this.live,
     this.operatorName = '',
+    this.everyMin,
+    this.okCount = 0,
+    this.wrongCount = 0,
+    this.lastOkAt,
   });
 
   final String id;
@@ -109,6 +115,14 @@ class Trip {
   final String notes;
   final bool active;
   final DateTime? updatedAt;
+
+  /// Minutes between vehicles, for [TimingKind.frequent].
+  final int? everyMin;
+
+  /// How many people said the timing is right or wrong, and when it was last
+  /// said to be right. Counted under firestore.rules, one voice per person.
+  final int okCount, wrongCount;
+  final DateTime? lastOkAt;
 
   /// State and district where the trip starts (round 2; empty on older trips).
   final Area area;
@@ -152,6 +166,12 @@ class Trip {
       notes: (d['notes'] as String?) ?? '',
       active: (d['active'] as bool?) ?? false,
       updatedAt: ts is Timestamp ? ts.toDate() : null,
+      everyMin: (d['everyMin'] as num?)?.toInt(),
+      okCount: (d['okCount'] as num?)?.toInt() ?? 0,
+      wrongCount: (d['wrongCount'] as num?)?.toInt() ?? 0,
+      lastOkAt: d['lastOkAt'] is Timestamp
+          ? (d['lastOkAt'] as Timestamp).toDate()
+          : null,
       area: Area(
         state: (d['state'] as String?) ?? '',
         district: (d['district'] as String?) ?? '',
@@ -169,8 +189,47 @@ class Trip {
   bool isPast(DateTime today) =>
       isPastOneOff(kind: scheduleKind, date: date, today: today);
 
-  /// Index of the first stop whose place matches [key], or -1.
-  int indexOfKey(String key) => stops.indexWhere((s) => s.key == key);
+  /// The stop that is closest to a name somebody typed, or -1.
+  int indexOfPlace(String name) {
+    int best = -1;
+    double like = .72;
+    for (int i = 0; i < stops.length; i++) {
+      final double l = likeness(stops[i].place, name);
+      if (l >= like && (best < 0 || l > like)) {
+        best = i;
+        like = l;
+      }
+    }
+    return best;
+  }
+
+  /// True when this trip goes from exactly [from] to exactly [to].
+  bool serves(String from, String to) {
+    for (int i = 0; i < stops.length; i++) {
+      if (!samePlace(stops[i].place, from)) continue;
+      for (int j = i + 1; j < stops.length; j++) {
+        if (samePlace(stops[j].place, to)) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Minutes after midnight when it next leaves stop [i] today, at or after
+  /// [now]. Null when nothing more is known for today.
+  int? nextAt(int i, int now) {
+    if (timing == TimingKind.fixed) {
+      final int? m = minutesOf(timeAtStop(i));
+      return m != null && m >= now ? m : null;
+    }
+    final int? a = minutesOf(windowStart), b = minutesOf(windowEnd);
+    if (a == null || b == null || now > b) return null;
+    if (now <= a) return a;
+    if (timing == TimingKind.whenFull) return now;
+    final int gap = everyMin ?? 0;
+    if (gap <= 0) return now;
+    final int n = a + ((now - a + gap - 1) ~/ gap) * gap;
+    return n <= b ? n : null;
+  }
 
   /// 'HH:mm' at stop [i] for fixed-time trips, or null if not given.
   String? timeAtStop(int i) {
@@ -189,6 +248,7 @@ class Trip {
     windowEnd: windowEnd,
     fare: fare,
     notes: notes,
+    everyMin: everyMin,
   );
 }
 
@@ -204,8 +264,10 @@ class TripDraft {
     required this.windowEnd,
     required this.fare,
     required this.notes,
+    this.everyMin,
   });
 
+  final int? everyMin;
   final List<Stop> stops;
   final ScheduleKind scheduleKind;
   final List<int> days;
@@ -245,7 +307,8 @@ class TripDraft {
       'vehicleLocalName': author.vehicleLocalName,
       // A traveller adding a route they know has no vehicle number or seat
       // count to give, so those keys are left out entirely.
-      if (author.vehicleNumber.isNotEmpty) 'vehicleNumber': author.vehicleNumber,
+      if (author.vehicleNumber.isNotEmpty)
+        'vehicleNumber': author.vehicleNumber,
       if (author.seats > 0) 'seats': author.seats,
       'stops': cleanStops.map((s) => s.toMap()).toList(),
       'stopKeys': keys,
@@ -260,10 +323,11 @@ class TripDraft {
       'scheduleKind': scheduleKindValue(scheduleKind),
       if (scheduleKind == ScheduleKind.daily) 'days': sortedDays,
       if (scheduleKind == ScheduleKind.once) 'date': date,
-      'timing': timingKindValue(timing),
+      'timing': timing.name,
       if (timing == TimingKind.fixed) 'departTime': cleanStops.first.time,
-      if (timing == TimingKind.whenFull) 'windowStart': windowStart,
-      if (timing == TimingKind.whenFull) 'windowEnd': windowEnd,
+      if (timing != TimingKind.fixed) 'windowStart': windowStart,
+      if (timing != TimingKind.fixed) 'windowEnd': windowEnd,
+      if (timing == TimingKind.frequent) 'everyMin': everyMin,
       'fare': fare,
       'notes': notes.trim(),
     };

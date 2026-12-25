@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/strings.dart';
 import '../../logic/place_key.dart';
+import '../../logic/clock.dart';
 import '../../logic/schedule.dart';
 import '../../models/area.dart';
 import '../../models/driver_profile.dart';
@@ -258,10 +259,7 @@ class _TripFormScreenState extends State<TripFormScreen> {
   /// starts and ends in the same places, which it cannot do while the write
   /// is still queued on the phone. If the claim fails for any reason the
   /// driver still has their trip, and is told the old listing is still there.
-  Future<String> _afterCreate(
-    S s,
-    ({bool confirmed, String id}) result,
-  ) async {
+  Future<String> _afterCreate(S s, ({bool confirmed, String id}) result) async {
     final claiming = widget.claiming;
     if (claiming == null) {
       return result.confirmed ? s.tripSaved : s.savedOffline;
@@ -341,7 +339,7 @@ class _TripFormScreenState extends State<TripFormScreen> {
               },
             ),
             Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
                 onPressed: () => _pickArea(st),
                 icon: Icon(
@@ -367,7 +365,7 @@ class _TripFormScreenState extends State<TripFormScreen> {
             ),
             if (_timing == TimingKind.fixed)
               Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: _timeButton(
                   label: i == 0 ? s.departureTime : s.timeAtStop,
                   value: st.time,
@@ -422,11 +420,18 @@ class _TripFormScreenState extends State<TripFormScreen> {
               const SizedBox(height: 8),
               SegmentedButton<TimingKind>(
                 segments: [
-                  ButtonSegment(value: TimingKind.fixed, label: Text(s.fixedTime)),
-                  ButtonSegment(value: TimingKind.whenFull, label: Text(s.whenFull)),
+                  ButtonSegment(
+                    value: TimingKind.fixed,
+                    label: Text(s.fixedTime),
+                  ),
+                  ButtonSegment(
+                    value: TimingKind.whenFull,
+                    label: Text(s.whenFull),
+                  ),
                 ],
                 selected: {_timing},
-                onSelectionChanged: (sel) => setState(() => _timing = sel.first),
+                onSelectionChanged: (sel) =>
+                    setState(() => _timing = sel.first),
               ),
               if (_timing == TimingKind.whenFull) ...[
                 const SizedBox(height: 8),
@@ -453,7 +458,7 @@ class _TripFormScreenState extends State<TripFormScreen> {
               for (var i = 0; i < _stops.length; i++) _stopCard(s, i),
               if (_stops.length < kMaxStops)
                 Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: TextButton.icon(
                     onPressed: _addStop,
                     icon: const Icon(Icons.add_location_alt_outlined),
@@ -465,8 +470,14 @@ class _TripFormScreenState extends State<TripFormScreen> {
               const SizedBox(height: 8),
               SegmentedButton<ScheduleKind>(
                 segments: [
-                  ButtonSegment(value: ScheduleKind.daily, label: Text(s.dailyRoute)),
-                  ButtonSegment(value: ScheduleKind.once, label: Text(s.oneTrip)),
+                  ButtonSegment(
+                    value: ScheduleKind.daily,
+                    label: Text(s.dailyRoute),
+                  ),
+                  ButtonSegment(
+                    value: ScheduleKind.once,
+                    label: Text(s.oneTrip),
+                  ),
                 ],
                 selected: {_kind},
                 onSelectionChanged: (sel) => setState(() => _kind = sel.first),
@@ -493,7 +504,7 @@ class _TripFormScreenState extends State<TripFormScreen> {
                 )
               else
                 Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: OutlinedButton.icon(
                     onPressed: _pickDate,
                     icon: const Icon(Icons.event),

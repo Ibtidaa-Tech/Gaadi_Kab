@@ -45,7 +45,12 @@ Future<void> showJoinSheet(
   JoinIntent? existing,
 }) => _openSheet(
   context,
-  _JoinSheet(trip: trip, uid: uid, defaultStop: defaultStop, existing: existing),
+  _JoinSheet(
+    trip: trip,
+    uid: uid,
+    defaultStop: defaultStop,
+    existing: existing,
+  ),
 );
 
 Future<void> showFareSheet(
@@ -56,7 +61,12 @@ Future<void> showFareSheet(
   FareReport? existing,
 }) => _openSheet(
   context,
-  _FareSheet(trip: trip, uid: uid, defaultFrom: defaultFrom, existing: existing),
+  _FareSheet(
+    trip: trip,
+    uid: uid,
+    defaultFrom: defaultFrom,
+    existing: existing,
+  ),
 );
 
 /// Label for a report kind, used on buttons and in "Your report: ...".
@@ -76,7 +86,9 @@ class _SheetFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         child: Column(
@@ -364,7 +376,8 @@ class _JoinSheetState extends State<_JoinSheet> {
     return _runSave(
       this,
       _setSaving,
-      () => ActivityRepository.instance.deleteJoin(widget.trip.id, e.uid, e.date),
+      () =>
+          ActivityRepository.instance.deleteJoin(widget.trip.id, e.uid, e.date),
       s.removed,
     );
   }
@@ -526,12 +539,17 @@ class _FareSheetState extends State<_FareSheet> {
           const SizedBox(height: 12),
           TextFormField(
             controller: _amount,
-            decoration: InputDecoration(labelText: s.amountPaid, prefixText: '₹ '),
+            decoration: InputDecoration(
+              labelText: s.amountPaid,
+              prefixText: '₹ ',
+            ),
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             validator: (v) {
               final n = int.tryParse((v ?? '').trim());
-              return (n == null || n < 1 || n > 20000) ? s.errInvalidFare : null;
+              return (n == null || n < 1 || n > 20000)
+                  ? s.errInvalidFare
+                  : null;
             },
           ),
           const SizedBox(height: 16),

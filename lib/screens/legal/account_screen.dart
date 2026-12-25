@@ -1,84 +1,85 @@
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
+import 'package:firebase_auth/firebase_auth.dart' show User;
 import 'package:flutter/material.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../data/timetables.dart';
+import '../../kit/brand.dart';
+import '../../kit/widgets.dart';
 import '../../l10n/strings.dart';
+import '../../native.dart';
 import '../../services/account_deletion_service.dart';
 import '../../services/admin_service.dart';
 import '../../services/auth_service.dart';
-import '../../services/settings_service.dart';
+import '../../services/config_service.dart';
 import '../../services/legal_service.dart';
 import '../../ui/errors.dart';
-import '../../widgets/language_toggle.dart';
-import '../../widgets/made_by.dart';
+import '../../widgets/sign_in_prompt.dart';
 import '../admin/admin_screen.dart';
+import '../common.dart';
+import '../driver/driver_gate.dart';
 import 'legal_document_screen.dart';
 
-/// Settings and account. Reached from the overflow menu on the home screen.
-/// This is where "Delete my account" lives, which is where Google Play
-/// expects to find it.
+/// Account, where the timings come from, and the legal papers.
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
-
-  static Future<void> open(BuildContext context) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(builder: (_) => const AccountScreen()),
-    );
-  }
-
   @override
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
 class _AccountScreenState extends State<AccountScreen> {
-  late final Stream<User?> _authStream = AuthService.instance.authStateChanges();
+  final Stream<User?> _auth = AuthService.instance.authStateChanges();
+  final Future<String?> _version = Native.version();
   bool _busy = false;
 
-  Future<void> _confirmDelete(String uid) async {
-    final s = S.of(context);
-    final yes = await showDialog<bool>(
+  Future<void> _delete(String uid) async {
+    final S s = S.of(context);
+    final bool? yes = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (BuildContext d) => AlertDialog(
         title: Text(s.deleteAccountTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+          children: <Widget>[
             Text(s.deleteAccountBody),
             const SizedBox(height: 12),
-            Text(
-              s.deleteAccountKeep,
-              style: Theme.of(dialogContext).textTheme.bodySmall,
+            Note(s.deleteAccountKeep),
+            const SizedBox(height: 8),
+            Note(
+              tr(
+                'Google will ask you to sign in once more.',
+                'Google एक बार फिर साइन-इन करने को कहेगा।',
+                'Google ایک بار پھر سائن اِن کرنے کو کہے گا۔',
+              ),
             ),
           ],
         ),
-        actions: [
+        actions: <Widget>[
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
+            onPressed: () => Navigator.pop(d, false),
             child: Text(s.cancel),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              backgroundColor: Theme.of(d).colorScheme.error,
             ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
+            onPressed: () => Navigator.pop(d, true),
             child: Text(s.deleteForever),
           ),
         ],
       ),
     );
     if (yes != true || !mounted) return;
-
     setState(() => _busy = true);
     showSnack(context, s.deleting);
     try {
-      await AccountDeletionService.instance.deleteEverything(uid);
-      if (!mounted) return;
-      showSnack(context, s.deleteDone);
+      final int? n = await AccountDeletionService.instance.deleteEverything(
+        uid,
+      );
+      if (mounted && n != null) showSnack(context, s.deleteDone);
     } catch (e) {
       if (!mounted) return;
-      // Deletion reads before it writes, so with no signal it cannot run.
-      final offline = e is FirebaseException && e.code == 'unavailable';
+      final bool offline = e is FirebaseException && e.code == 'unavailable';
       showSnack(context, offline ? s.deleteNeedsInternet : friendlyError(s, e));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -87,184 +88,192 @@ class _AccountScreenState extends State<AccountScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = S.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(s.about),
-        actions: const [LanguageToggle()],
+    final S s = S.of(context);
+    final Color red = Theme.of(context).colorScheme.error;
+    Widget row(
+      IconData i,
+      String t,
+      VoidCallback? f, {
+      String? sub,
+      Color? color,
+      bool out = false,
+    }) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(i, color: color),
+      title: Text(
+        t,
+        style: TextStyle(fontWeight: FontWeight.w600, color: color),
       ),
-      body: SafeArea(
-        child: StreamBuilder<User?>(
-          stream: _authStream,
-          builder: (context, snap) {
-            final user = snap.data;
-            return ListView(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.gavel_outlined),
-                  title: Text(s.termsAndConditions),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () =>
-                      LegalDocumentScreen.open(context, LegalDoc.terms),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: Text(s.privacyPolicy),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () =>
-                      LegalDocumentScreen.open(context, LegalDoc.privacy),
-                ),
-                const Divider(),
-                // Which home screen opens. Not a role: both sides stay one
-                // tap apart, because a driver travels as a passenger too.
-                const _ModePicker(),
-                const Divider(),
-                // Only an administrator sees this. The menu item is a
-                // convenience, not a permission: firestore.rules refuses the
-                // complaints queue to everybody else.
-                if (user != null) _AdminTile(key: ValueKey(user.uid)),
-                if (user != null) ...[
-                  ListTile(
-                    leading: const Icon(Icons.account_circle_outlined),
-                    title: Text(user.email ?? user.displayName ?? ''),
-                    subtitle: Text(s.driver),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.logout),
-                    title: Text(s.signOut),
-                    onTap: _busy
-                        ? null
-                        : () => AuthService.instance.signOut(),
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      Icons.delete_forever_outlined,
-                      color: Theme.of(context).colorScheme.error,
+      subtitle: sub == null ? null : Text(sub),
+      trailing: out ? const Icon(Icons.north_east, size: 18) : null,
+      onTap: f,
+    );
+    final Map<String, PackInfo> credits = <String, PackInfo>{
+      for (final City c in Timetables.instance.cities)
+        for (final PackInfo p in Timetables.instance.packsOf(c.id)) p.credit: p,
+    };
+    return ToolPage(
+      title: tr(
+        'Account and about',
+        'अकाउंट और ऐप के बारे में',
+        'اکاؤنٹ اور ایپ کے بارے میں',
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          StreamBuilder<User?>(
+            stream: _auth,
+            initialData: AuthService.instance.currentUser,
+            builder: (BuildContext context, AsyncSnapshot<User?> snap) {
+              final User? u = snap.data;
+              if (u == null) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Note(s.signInWhy),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () => ensureSignedIn(context),
+                      icon: const Icon(Icons.login),
+                      label: Text(s.signInWithGoogle),
                     ),
-                    title: Text(
-                      s.deleteAccount,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                    onTap: _busy ? null : () => _confirmDelete(user.uid),
+                  ],
+                );
+              }
+              return Column(
+                children: <Widget>[
+                  row(
+                    Icons.account_circle_outlined,
+                    u.displayName ?? u.email ?? '',
+                    null,
+                    sub: u.email,
                   ),
-                  const Divider(),
+                  FutureBuilder<bool>(
+                    key: ValueKey<String>(u.uid),
+                    future: AdminService.instance.isAdmin(),
+                    builder: (_, AsyncSnapshot<bool> a) => a.data == true
+                        ? row(
+                            Icons.admin_panel_settings_outlined,
+                            s.admin,
+                            () => AdminScreen.open(context),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                  row(
+                    Icons.logout,
+                    s.signOut,
+                    _busy ? null : AuthService.instance.signOut,
+                  ),
+                  row(
+                    Icons.delete_forever_outlined,
+                    s.deleteAccount,
+                    _busy ? null : () => _delete(u.uid),
+                    color: red,
+                  ),
                 ],
-                const _AboutTile(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Text(
-                    s.grievanceContact,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                const MadeBy(padding: EdgeInsets.fromLTRB(16, 8, 16, 24)),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-/// The way into the admin area, shown only to an administrator.
-/// One cached document read per sign-in (see AdminService).
-/// The passenger / driver switch. Stored on the phone only, like the
-/// language, and applied at once — the app root listens to [appMode].
-class _ModePicker extends StatelessWidget {
-  const _ModePicker();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    return ValueListenableBuilder<AppMode>(
-      valueListenable: appMode,
-      builder: (context, mode, _) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(s.mode, style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            SegmentedButton<AppMode>(
-              segments: [
-                ButtonSegment(
-                  value: AppMode.passenger,
-                  icon: const Icon(Icons.person_outline),
-                  label: Text(s.modePassenger),
-                ),
-                ButtonSegment(
-                  value: AppMode.driver,
-                  icon: const Icon(Icons.directions_bus),
-                  label: Text(s.modeDriver),
-                ),
-              ],
-              selected: {mode},
-              onSelectionChanged: (sel) =>
-                  SettingsService.saveMode(sel.first),
+              );
+            },
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: ConfigService.instance.driversOn,
+            builder: (_, bool on, _) => on
+                ? row(
+                    Icons.directions_bus_outlined,
+                    s.forDrivers,
+                    () => push(context, const DriverGate()),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          SectionTitle(
+            tr(
+              'Where the timings come from',
+              'समय कहाँ से आते हैं',
+              'وقت کہاں سے آتے ہیں',
             ),
-            const SizedBox(height: 4),
-            Text(s.modeWhy, style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
+          ),
+          Note(
+            tr(
+              'GaadiTime is made by Ibtidaa Tech. It is not a government app and is not linked to Indian Railways, any metro, bus company or transport department. City timetables are planned timings from the open data below. Everything else is added by people.',
+              'GaadiTime को Ibtidaa Tech ने बनाया है। यह सरकारी ऐप नहीं है और भारतीय रेल, किसी मेट्रो, बस कंपनी या परिवहन विभाग से जुड़ा नहीं है। शहरों के टाइमटेबल नीचे दिए खुले डेटा के तय समय हैं। बाकी सब लोगों ने जोड़ा है।',
+              'GaadiTime کو Ibtidaa Tech نے بنایا ہے۔ یہ سرکاری ایپ نہیں ہے اور بھارتی ریل، کسی میٹرو، بس کمپنی یا ٹرانسپورٹ محکمے سے جڑی نہیں ہے۔ شہروں کے ٹائم ٹیبل نیچے دیے کھلے ڈیٹا کے مقررہ وقت ہیں۔ باقی سب لوگوں نے جوڑا ہے۔',
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final PackInfo p in credits.values)
+            row(
+              Icons.dataset_outlined,
+              p.credit,
+              () => openUrl(p.licenceUrl),
+              sub: p.licence,
+              out: true,
+            ),
+          row(
+            Icons.folder_open,
+            tr(
+              'Download the timetable data',
+              'टाइमटेबल का डेटा डाउनलोड करें',
+              'ٹائم ٹیبل کا ڈیٹا ڈاؤن لوڈ کریں',
+            ),
+            () => openUrl(
+              'https://github.com/Ibtidaa-Tech/Gaadi_Kab/tree/main/data',
+            ),
+            sub: tr(
+              'Free to reuse under its open licence',
+              'खुले लाइसेंस के तहत फिर इस्तेमाल कर सकते हैं',
+              'کھلے لائسنس کے تحت دوبارہ استعمال کر سکتے ہیں',
+            ),
+            out: true,
+          ),
+          row(
+            Icons.location_city,
+            tr(
+              'State, district and town names: Local Government Directory, Government of India',
+              'राज्य, ज़िले और कस्बों के नाम: लोकल गवर्नमेंट डायरेक्टरी, भारत सरकार',
+              'ریاست، ضلع اور قصبوں کے نام: لوکل گورنمنٹ ڈائریکٹری، حکومتِ ہند',
+            ),
+            () => openUrl('https://lgdirectory.gov.in/'),
+            out: true,
+          ),
+          SectionTitle(s.legalAndPrivacy),
+          row(
+            Icons.gavel_outlined,
+            s.termsAndConditions,
+            () => LegalDocumentScreen.open(context, LegalDoc.terms),
+          ),
+          row(
+            Icons.lock_outline,
+            s.privacyPolicy,
+            () => LegalDocumentScreen.open(context, LegalDoc.privacy),
+          ),
+          row(
+            Icons.mail_outline,
+            tr(
+              'Grievance officer: Khurram Rashid',
+              'शिकायत अधिकारी: Khurram Rashid',
+              'شکایت افسر: Khurram Rashid',
+            ),
+            () => openUrl('mailto:ibtidaatech@gmail.com?subject=GaadiTime'),
+            sub: 'ibtidaatech@gmail.com',
+          ),
+          FutureBuilder<String?>(
+            future: _version,
+            builder: (_, AsyncSnapshot<String?> v) => row(
+              Icons.article_outlined,
+              tr(
+                'Open-source licences',
+                'ओपन-सोर्स लाइसेंस',
+                'اوپن سورس لائسنس',
+              ),
+              () => showLicensePage(
+                context: context,
+                applicationName: appInfo.name,
+                applicationVersion: v.data ?? AppInfo.version,
+              ),
+              sub: s.appVersion(v.data ?? AppInfo.version),
+            ),
+          ),
+        ],
       ),
-    );
-  }
-}
-
-/// Keyed on the signed-in uid by the caller, so a different account runs
-/// the check again. AdminService is cleared on sign-out, so no answer is
-/// ever carried from one account to the next.
-class _AdminTile extends StatefulWidget {
-  const _AdminTile({super.key});
-
-  @override
-  State<_AdminTile> createState() => _AdminTileState();
-}
-
-class _AdminTileState extends State<_AdminTile> {
-  // In state, not in build: a Future created during build would restart the
-  // check on every rebuild.
-  late final Future<bool> _isAdmin = AdminService.instance.isAdmin();
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
-      future: _isAdmin,
-      builder: (context, snap) {
-        if (snap.data != true) return const SizedBox.shrink();
-        return ListTile(
-          leading: const Icon(Icons.admin_panel_settings_outlined),
-          title: Text(S.of(context).admin),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => AdminScreen.open(context),
-        );
-      },
-    );
-  }
-}
-
-class _AboutTile extends StatelessWidget {
-  const _AboutTile();
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    return FutureBuilder<PackageInfo>(
-      future: PackageInfo.fromPlatform(),
-      builder: (context, snap) {
-        final info = snap.data;
-        return ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: Text(s.madeBy),
-          // The version is read at run time, never written down by hand.
-          subtitle: info == null
-              ? null
-              : Text(s.appVersion('${info.version}+${info.buildNumber}')),
-        );
-      },
     );
   }
 }

@@ -23,8 +23,11 @@ class MarkdownView extends StatelessWidget {
     MdParagraph(:final text) => _paragraph(context, text),
     MdQuote(:final text) => _quote(context, text),
     MdBullet(:final text) => _listItem(context, '•', text),
-    MdNumbered(:final number, :final text) =>
-      _listItem(context, '$number.', text),
+    MdNumbered(:final number, :final text) => _listItem(
+      context,
+      '$number.',
+      text,
+    ),
     MdTable(:final header, :final rows) => _table(context, header, rows),
   };
 
@@ -64,7 +67,7 @@ class MarkdownView extends StatelessWidget {
   Widget _listItem(BuildContext context, String marker, String text) {
     final style = Theme.of(context).textTheme.bodyMedium;
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      padding: const EdgeInsetsDirectional.only(start: 4, bottom: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

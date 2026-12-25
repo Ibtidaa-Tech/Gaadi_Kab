@@ -20,9 +20,10 @@ class DriverRepository {
       _driver(uid).collection('private').doc('contact');
 
   /// Emits null while the person has no driver profile.
-  Stream<DriverProfile?> watch(String uid) => _driver(uid).snapshots().map(
-    (snap) => snap.exists ? DriverProfile.fromDoc(snap) : null,
-  );
+  Stream<DriverProfile?> watch(String uid) =>
+      _driver(uid)
+          .snapshots()
+          .map((snap) => snap.exists ? DriverProfile.fromDoc(snap) : null);
 
   /// The profile once, or null if this person is not a registered driver.
   /// One document read — used when a driver claims an unverified route, so

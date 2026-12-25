@@ -86,7 +86,7 @@ class _PlaceFieldState extends State<PlaceField> {
           optionsViewBuilder: (context, onSelected, options) {
             final list = options.toList();
             return Align(
-              alignment: Alignment.topLeft,
+              alignment: AlignmentDirectional.topStart,
               child: Material(
                 elevation: 4,
                 borderRadius: BorderRadius.circular(8),
@@ -101,7 +101,9 @@ class _PlaceFieldState extends State<PlaceField> {
                       return ListTile(
                         dense: true,
                         leading: Icon(
-                          o.posted ? Icons.directions_bus : Icons.place_outlined,
+                          o.posted
+                              ? Icons.directions_bus
+                              : Icons.place_outlined,
                           size: 20,
                         ),
                         title: Text(o.name),

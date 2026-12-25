@@ -1,20 +1,29 @@
 import 'package:flutter/material.dart';
 
+import '../kit/brand.dart';
+import '../kit/dates.dart';
+import '../kit/widgets.dart';
 import '../l10n/strings.dart';
+import '../logic/clock.dart';
 import '../logic/schedule.dart';
 import '../models/trip.dart';
 import '../models/trip_source.dart';
+import '../native.dart';
 import '../services/auth_service.dart';
+import '../services/config_service.dart';
 import '../services/driver_repository.dart';
 import '../services/trip_repository.dart';
 import '../ui/errors.dart';
 import '../widgets/live_status_view.dart';
 import '../widgets/sign_in_prompt.dart';
 import '../widgets/trip_card.dart';
+import 'common.dart';
 import 'driver/driver_gate.dart';
 import 'driver/trip_form_screen.dart';
+import 'safety_tab.dart';
 import 'traveller/report_problem_sheet.dart';
 import 'traveller/trip_activity_section.dart';
+import 'traveller/trust_panel.dart';
 
 /// Full details of one trip, for travellers and for the driver.
 /// Listens to the trip, so a status change from the driver shows up here
@@ -32,14 +41,31 @@ class TripDetailScreen extends StatefulWidget {
 }
 
 class _TripDetailScreenState extends State<TripDetailScreen> {
-  late final Stream<Trip?> _stream =
-      TripRepository.instance.watchOne(widget.trip.id);
+  late final Stream<Trip?> _stream = TripRepository.instance.watchOne(
+    widget.trip.id,
+  );
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(s.tripDetails)),
+      appBar: AppBar(
+        title: Text(s.tripDetails),
+        actions: [
+          IconButton(
+            tooltip: tr('Read aloud', 'पढ़कर सुनाएँ', 'پڑھ کر سنائیں'),
+            icon: const Icon(Icons.volume_up_outlined),
+            onPressed: () => Native.speak(
+              '${widget.trip.fromPlace}, ${widget.trip.toPlace}. ${timingLine(s, widget.trip, widget.fromIndex)}. ${scheduleLine(s, widget.trip)}.',
+            ),
+          ),
+          IconButton(
+            tooltip: tr('Share', 'शेयर करें', 'شیئر کریں'),
+            icon: const Icon(Icons.share_outlined),
+            onPressed: () => shareText(tripText(s, widget.trip)),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: StreamBuilder<Trip?>(
           stream: _stream,
@@ -65,20 +91,81 @@ class _TripDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final theme = Theme.of(context);
     final now = DateTime.now();
     final live = trip.liveOn(now);
+    final int start = fromIndex < 0 ? 0 : fromIndex;
+    final int? next = trip.runsOn(now)
+        ? trip.nextAt(start, nowMinutes(now))
+        : null;
+    final bool mine = AuthService.instance.currentUser?.uid == trip.driverId;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
         Text(
-          '${trip.fromPlace} → ${trip.toPlace}',
-          style: theme.textTheme.headlineSmall,
+          fromTo(trip.fromPlace, trip.toPlace),
+          style: const TextStyle(
+            fontSize: 22,
+            height: 1.25,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        const SizedBox(height: 8),
-        Text(timingLine(s, trip, fromIndex)),
-        const SizedBox(height: 16),
-        if (!trip.isVerified) _UnverifiedNotice(trip: trip),
+        const SizedBox(height: 6),
+        Text(
+          timingLine(s, trip, fromIndex),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        if (next != null && trip.timing != TimingKind.whenFull) ...[
+          const SizedBox(height: 4),
+          Ticking(
+            builder: (_, DateTime t) =>
+                Countdown(next - nowMinutes(t), big: true),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => askReminder(
+                  context,
+                  title:
+                      '${trip.vehicleType.label(s)} · ${fromTo(trip.fromPlace, trip.toPlace)}',
+                  minute:
+                      minutesOf(trip.timeAtStop(start)) ??
+                      next ??
+                      minutesOf(trip.windowStart) ??
+                      0,
+                  date: now,
+                  days: trip.scheduleKind == ScheduleKind.daily
+                      ? trip.days
+                      : const [],
+                ),
+                icon: const Icon(Icons.notifications_active_outlined),
+                label: Text(tr('Remind me', 'याद दिलाएँ', 'یاد دلائیں')),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => push(
+                  context,
+                  ShareTripScreen(
+                    route: fromTo(trip.fromPlace, trip.toPlace),
+                    vehicle: trip.vehicleNumber.isEmpty
+                        ? trip.vehicleType.label(s)
+                        : trip.vehicleNumber,
+                    arrives: displayTime(
+                      trip.timeAtStop(trip.stops.length - 1),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.shield_outlined),
+                label: Text(tr('Tell family', 'घर बताएँ', 'گھر بتائیں')),
+              ),
+            ),
+          ],
+        ),
+        if (!trip.isVerified) TrustPanel(trip: trip, mine: mine),
         // Only a driver can say what the vehicle is doing today, so there is
         // no status line on a route somebody else added.
         if (trip.isVerified && trip.runsOn(now))
@@ -88,55 +175,100 @@ class _TripDetails extends StatelessWidget {
                 ? Text(s.noStatusToday)
                 : LiveStatusLine(status: live, large: true),
           ),
-        TripActivitySection(trip: trip, fromIndex: fromIndex),
-        _Section(title: s.schedule, child: Text(scheduleLine(s, trip))),
         _Section(
           title: s.stops,
           child: Column(
             children: [
               for (var i = 0; i < trip.stops.length; i++)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  selected: i == fromIndex,
-                  leading: Icon(
-                    i == 0
-                        ? Icons.trip_origin
-                        : i == trip.stops.length - 1
-                        ? Icons.place
-                        : Icons.more_vert,
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Row(
+                    children: [
+                      Icon(
+                        i == 0
+                            ? Icons.trip_origin
+                            : i == trip.stops.length - 1
+                            ? Icons.place
+                            : Icons.circle,
+                        size: i == 0 || i == trip.stops.length - 1 ? 20 : 9,
+                        color: Brand.of(context).accentText,
+                      ),
+                      SizedBox(
+                        width: i == 0 || i == trip.stops.length - 1 ? 12 : 23,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              trip.stops[i].place,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: i == start
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            ?_stopSubtitle(trip.stops[i]),
+                          ],
+                        ),
+                      ),
+                      if (trip.timeAtStop(i) != null)
+                        Text(
+                          displayTime(trip.timeAtStop(i)),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: kTabular,
+                          ),
+                        ),
+                    ],
                   ),
-                  title: Text(trip.stops[i].place),
-                  subtitle: _stopSubtitle(trip.stops[i]),
-                  trailing: trip.timeAtStop(i) == null
-                      ? null
-                      : Text(displayTime(trip.timeAtStop(i))),
                 ),
             ],
           ),
         ),
-        _Section(
-          title: s.vehicle,
-          child: Text('${vehicleLine(s, trip)}\n${s.seats(trip.seats)}'),
+        SectionTitle(tr('Details', 'जानकारी', 'تفصیل')),
+        Panel(
+          child: Column(
+            children: [
+              KeyValue(s.schedule, scheduleLine(s, trip)),
+              KeyValue(s.vehicle, vehicleLine(s, trip)),
+              if (trip.seats > 0)
+                KeyValue(tr('Seats', 'सीटें', 'سیٹیں'), '${trip.seats}'),
+              KeyValue(
+                tr('Fare', 'किराया', 'کرایہ'),
+                trip.fare == null ? s.fareNotGiven : rupees(trip.fare!),
+              ),
+              if (trip.notes.isNotEmpty) KeyValue(s.notes, trip.notes),
+              KeyValue(
+                tr('Added by', 'किसने जोड़ा', 'کس نے جوڑا'),
+                trip.isVerified
+                    ? trip.driverName
+                    : trip.source == TripSource.admin
+                    ? 'Ibtidaa Tech'
+                    : mine
+                    ? tr('You', 'आपने', 'آپ نے')
+                    : tr('A traveller', 'एक यात्री ने', 'ایک مسافر نے'),
+              ),
+              if (trip.updatedAt != null)
+                KeyValue(
+                  tr('Last changed', 'पिछला बदलाव', 'پچھلی تبدیلی'),
+                  fmtDate(trip.updatedAt!),
+                ),
+            ],
+          ),
         ),
-        _Section(
-          title: s.fare,
-          child: Text(trip.fare == null ? s.fareNotGiven : '₹${trip.fare}'),
+        TripActivitySection(trip: trip, fromIndex: fromIndex),
+        ValueListenableBuilder<bool>(
+          valueListenable: ConfigService.instance.driversOn,
+          builder: (_, on, _) => on && !trip.isVerified && trip.active
+              ? _ClaimRoute(trip: trip)
+              : const SizedBox.shrink(),
         ),
-        if (trip.notes.isNotEmpty)
-          _Section(title: s.notes, child: Text(trip.notes)),
-        if (trip.isVerified)
-          _Section(
-            title: s.driver,
-            child: Text('${trip.driverName}\n${s.postedByDriver}'),
-          )
-        else if (trip.operatorName.isNotEmpty)
-          _Section(title: s.operatorName, child: Text(trip.operatorName)),
-        if (!trip.isVerified && trip.active) _ClaimRoute(trip: trip),
-        const SizedBox(height: 8),
-        Text(s.timingsMayChange, style: theme.textTheme.bodySmall),
+        const SizedBox(height: 14),
+        Note(s.timingsMayChange),
         _ReportProblem(trip: trip),
-        _DeleteMyRoute(trip: trip),
+        RouteOwnerTools(trip: trip),
       ],
     );
   }
@@ -148,55 +280,6 @@ class _TripDetails extends StatelessWidget {
       stop.area.label,
     ].where((p) => p.isNotEmpty).toList();
     return parts.isEmpty ? null : Text(parts.join(' · '));
-  }
-}
-
-/// Says plainly that nobody has confirmed this route, and who added it.
-class _UnverifiedNotice extends StatelessWidget {
-  const _UnverifiedNotice({required this.trip});
-
-  final Trip trip;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    final theme = Theme.of(context);
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      color: theme.colorScheme.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.help_outline, color: theme.colorScheme.onErrorContainer),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    trip.source == TripSource.admin
-                        ? s.addedByUs
-                        : s.addedByTraveller,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: theme.colorScheme.onErrorContainer,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    s.unverifiedExplain,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onErrorContainer,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 
@@ -229,9 +312,8 @@ class _ClaimRouteState extends State<_ClaimRoute> {
       // Not a driver yet, or blocked: the driver area explains what to do,
       // and firestore.rules would refuse the posting anyway.
       if (profile == null || !profile.isActive) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const DriverGate()),
-        );
+        await Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const DriverGate()));
         return;
       }
       if (!mounted) return;
@@ -276,7 +358,7 @@ class _ClaimRouteState extends State<_ClaimRoute> {
             ),
             const SizedBox(height: 8),
             Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: FilledButton.tonalIcon(
                 onPressed: _busy ? null : _claim,
                 icon: const Icon(Icons.directions_bus),
@@ -332,7 +414,7 @@ class _ReportProblemState extends State<_ReportProblem> {
       );
     }
     return Align(
-      alignment: Alignment.centerLeft,
+      alignment: AlignmentDirectional.centerStart,
       child: TextButton.icon(
         onPressed: () async {
           final sent = await ReportProblemSheet.open(context, widget.trip);
@@ -345,80 +427,16 @@ class _ReportProblemState extends State<_ReportProblem> {
   }
 }
 
-/// A route you added yourself can be removed again. Shown only to the person
-/// who added it, and only for routes no driver has claimed.
-class _DeleteMyRoute extends StatefulWidget {
-  const _DeleteMyRoute({required this.trip});
-
-  final Trip trip;
-
-  @override
-  State<_DeleteMyRoute> createState() => _DeleteMyRouteState();
-}
-
-class _DeleteMyRouteState extends State<_DeleteMyRoute> {
-  bool _busy = false;
-
-  Future<void> _delete() async {
-    final s = S.of(context);
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(s.deleteRoute),
-        content: Text(s.deleteRouteConfirm),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(s.cancel),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(s.deleteForever),
-          ),
-        ],
-      ),
-    );
-    if (yes != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await TripRepository.instance.delete(widget.trip.id);
-      if (!mounted) return;
-      showSnack(context, s.routeDeleted);
-      Navigator.of(context).pop();
-    } catch (e) {
-      if (!mounted) return;
-      showSnack(context, friendlyError(s, e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = S.of(context);
-    final uid = AuthService.instance.currentUser?.uid;
-    final mine = uid != null && uid == widget.trip.driverId;
-    if (!mine || widget.trip.isVerified) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(s.youAddedThis, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 4),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _delete,
-            icon: const Icon(Icons.delete_outline),
-            label: Text(s.deleteRoute),
-          ),
-        ],
-      ),
-    );
-  }
-}
+/// The route as a message.
+String tripText(S s, Trip t) => [
+  fromTo(t.fromPlace, t.toPlace),
+  timingLine(s, t, 0),
+  '${vehicleLine(s, t)} · ${scheduleLine(s, t)}',
+  if (t.fare != null) '${tr('Fare', 'किराया', 'کرایہ')}: ₹${t.fare}',
+  '',
+  'GaadiTime · Ibtidaa Tech',
+  appInfo.playUrl,
+].join('\n');
 
 class _Section extends StatelessWidget {
   const _Section({required this.title, required this.child});
@@ -427,17 +445,8 @@ class _Section extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 4),
-          child,
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [SectionTitle(title), child],
+  );
 }

@@ -1,42 +1,53 @@
-name: gaadi_kab
-description: "Gaadi Kab? - timings, delays and fares for local shared vehicles. An IbtidaaTech app."
-publish_to: 'none'
+name: gaaditime
+description: "GaadiTime by Ibtidaa Tech: metro, local train, city bus and shared vehicle timings, offline."
+publish_to: "none"
 
-# The ONLY place the app version lives. See VERSIONING.md.
-version: 1.1.1+11
+# Ask before raising this. The number after + must go up for every upload
+# to Google Play.
+version: 1.0.0+1
 
 environment:
-  sdk: ^3.8.0
-  # Widget APIs were checked against Flutter 3.47.5 source.
-  flutter: ">=3.47.0"
+  sdk: ^3.10.0
 
 dependencies:
   flutter:
     sdk: flutter
-  firebase_core: ^4.15.0
-  firebase_auth: ^6.7.0
+  flutter_localizations:
+    sdk: flutter
   cloud_firestore: ^6.10.0
+  firebase_auth: ^6.7.0
+  firebase_core: ^4.15.0
   firebase_crashlytics: ^5.4.0
+  flutter_local_notifications: 21.0.0
+  geolocator: ^13.0.1
   google_sign_in: ^7.2.0
-  shared_preferences: ^2.5.5
-  package_info_plus: ^10.2.1
+  http: ^1.2.0
+  share_plus: ^10.1.0
+  shared_preferences: ^2.3.0
+  timezone: ^0.11.0
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
-  # Lets the consent-gate tests swap in an in-memory settings store.
-  shared_preferences_platform_interface: ^2.4.2
 
 flutter:
   uses-material-design: true
   assets:
-    # States, districts and towns (LGD, 23 Sep 2026). Rebuild with
-    # tools/build_india_places.py.
-    - assets/india_places.json
-    # Privacy Policy and Terms, shown inside the app. Old versions stay
-    # here for ever; see VERSIONING.md.
+    - assets/
     - assets/legal/
-    # App mark, shown on the welcome screen. Rebuild every icon with
-    # tools/build_icons.py.
-    - assets/logo.png
+    - assets/packs/
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree-400.ttf
+          weight: 400
+        - asset: assets/fonts/Figtree-500.ttf
+          weight: 500
+        - asset: assets/fonts/Figtree-600.ttf
+          weight: 600
+        - asset: assets/fonts/Figtree-700.ttf
+          weight: 700
+        - asset: assets/fonts/Figtree-800.ttf
+          weight: 800

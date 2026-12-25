@@ -1,35 +1,35 @@
 {
-    "name": "Gaadi Kab?",
-    "short_name": "Gaadi Kab?",
-    "start_url": ".",
-    "display": "standalone",
-    "background_color": "#0B6E4F",
-    "theme_color": "#0B6E4F",
-    "description": "Timings, delays and fares for local shared vehicles, posted by the drivers themselves. An IbtidaaTech app.",
-    "orientation": "portrait-primary",
-    "prefer_related_applications": false,
-    "icons": [
-        {
-            "src": "icons/Icon-192.png",
-            "sizes": "192x192",
-            "type": "image/png"
-        },
-        {
-            "src": "icons/Icon-512.png",
-            "sizes": "512x512",
-            "type": "image/png"
-        },
-        {
-            "src": "icons/Icon-maskable-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
-        {
-            "src": "icons/Icon-maskable-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "maskable"
-        }
-    ]
+  "name": "GaadiTime",
+  "short_name": "GaadiTime",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#0E4783",
+  "theme_color": "#0E4783",
+  "description": "Metro, local train, city bus and shared vehicle timings in India, offline. By Ibtidaa Tech.",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icons/Icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/Icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/Icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/Icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }

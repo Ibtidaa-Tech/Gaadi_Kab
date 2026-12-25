@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/strings.dart';
+import '../../logic/clock.dart';
 import '../../logic/schedule.dart';
 import '../../models/complaint.dart';
 import '../../models/trip_source.dart';
@@ -10,6 +11,11 @@ import '../../services/complaint_repository.dart';
 import '../../services/trip_repository.dart';
 import '../../ui/errors.dart';
 import '../trip_detail_screen.dart';
+import '../../kit/widgets.dart';
+import '../../models/fix.dart';
+import '../../services/config_service.dart';
+import '../../services/trust_repository.dart';
+import '../common.dart';
 
 /// The queue of reports, and what can be done about each one.
 ///
@@ -20,9 +26,9 @@ import '../trip_detail_screen.dart';
 class AdminScreen extends StatefulWidget {
   const AdminScreen({super.key});
 
-  static Future<void> open(BuildContext context) => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => const AdminScreen()),
-  );
+  static Future<void> open(BuildContext context) =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const AdminScreen()));
 
   @override
   State<AdminScreen> createState() => _AdminScreenState();
@@ -67,43 +73,156 @@ class _Queue extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    return StreamBuilder<List<Complaint>>(
-      stream: ComplaintRepository.instance.watchOpen(),
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(friendlyError(s, snap.error!)),
-            ),
-          );
-        }
-        if (!snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final complaints = snap.data!;
-        if (complaints.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(s.adminNoReports),
-            ),
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              '${s.adminQueue} (${complaints.length})',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            for (final complaint in complaints) _ComplaintCard(complaint: complaint),
-          ],
-        );
-      },
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      children: [
+        const _DriverSwitch(),
+        StreamBuilder<List<Fix>>(
+          stream: TrustRepository.instance.watchOpen(),
+          builder: (context, snap) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionTitle(
+                '${tr('Corrections people sent', 'लोगों के भेजे सुधार', 'لوگوں کی بھیجی تصحیح')} (${snap.data?.length ?? 0})',
+              ),
+              if (snap.hasError)
+                Note(friendlyError(s, snap.error!), warn: true),
+              for (final f in snap.data ?? const <Fix>[]) _FixCard(fix: f),
+            ],
+          ),
+        ),
+        StreamBuilder<List<Complaint>>(
+          stream: ComplaintRepository.instance.watchOpen(),
+          builder: (context, snap) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionTitle('${s.adminQueue} (${snap.data?.length ?? 0})'),
+              if (snap.hasError)
+                Note(friendlyError(s, snap.error!), warn: true),
+              if (snap.data?.isEmpty ?? false) Note(s.adminNoReports),
+              for (final c in snap.data ?? const <Complaint>[])
+                _ComplaintCard(complaint: c),
+            ],
+          ),
+        ),
+      ],
     );
   }
+}
+
+/// Lets drivers post their own vehicles. Leave it off until a lawyer has
+/// confirmed that this needs no aggregator licence.
+class _DriverSwitch extends StatelessWidget {
+  const _DriverSwitch();
+
+  Future<void> _set(BuildContext context, bool on) async {
+    final s = S.of(context);
+    if (on) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: Text(
+            tr(
+              'Let drivers join?',
+              'ड्राइवरों को शामिल करें?',
+              'ڈرائیوروں کو شامل کریں؟',
+            ),
+          ),
+          content: Text(
+            tr(
+              'Drivers will be able to register and post their own vehicles. The Motor Vehicle Aggregator Guidelines, 2025 may then apply to you. Turn this on only after a lawyer has said it is fine.',
+              'ड्राइवर रजिस्टर करके अपनी गाड़ियाँ डाल सकेंगे। तब मोटर वाहन एग्रीगेटर दिशानिर्देश, 2025 आप पर लागू हो सकते हैं। वकील की सलाह के बाद ही चालू करें।',
+              'ڈرائیور رجسٹر کر کے اپنی گاڑیاں ڈال سکیں گے۔ تب موٹر وہیکل ایگریگیٹر گائیڈلائنز، 2025 آپ پر لاگو ہو سکتی ہیں۔ وکیل کے مشورے کے بعد ہی چالو کریں۔',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(d, false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(d, true),
+              child: Text(tr('Turn on', 'चालू करें', 'چالو کریں')),
+            ),
+          ],
+        ),
+      );
+      if (yes != true) return;
+    }
+    try {
+      await ConfigService.instance.setDrivers(on);
+    } catch (e) {
+      if (context.mounted) showSnack(context, friendlyError(s, e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: ConfigService.instance.driversOn,
+    builder: (context, on, _) => SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        tr(
+          'Drivers can post their own vehicles',
+          'ड्राइवर अपनी गाड़ियाँ डाल सकते हैं',
+          'ڈرائیور اپنی گاڑیاں ڈال سکتے ہیں',
+        ),
+      ),
+      subtitle: Text(
+        on
+            ? tr('On for everyone', 'सबके लिए चालू', 'سب کے لیے چالو')
+            : tr(
+                'Off. The app is a timetable only.',
+                'बंद। ऐप सिर्फ़ टाइमटेबल है।',
+                'بند۔ ایپ صرف ٹائم ٹیبل ہے۔',
+              ),
+      ),
+      value: on,
+      onChanged: (v) => _set(context, v),
+    ),
+  );
+}
+
+class _FixCard extends StatelessWidget {
+  const _FixCard({required this.fix});
+
+  final Fix fix;
+
+  Future<void> _open(BuildContext context) async {
+    final trip = await TripRepository.instance.getOne(fix.tripId);
+    if (!context.mounted) return;
+    if (trip == null) {
+      showSnack(context, S.of(context).adminListingGone);
+      return;
+    }
+    push(context, TripDetailScreen(trip: trip));
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(fix.route, style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text('${fix.kind.label}: ${fix.text}'),
+          Row(
+            children: [
+              TextButton(
+                onPressed: () => _open(context),
+                child: Text(S.of(context).adminOpenListing),
+              ),
+              TextButton(
+                onPressed: () => TrustRepository.instance.settle(fix),
+                child: Text(S.of(context).adminMarkDone),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ComplaintCard extends StatefulWidget {

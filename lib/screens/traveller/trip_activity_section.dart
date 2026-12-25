@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/strings.dart';
 import '../../logic/activity_summary.dart';
+import '../../logic/clock.dart';
 import '../../logic/schedule.dart';
 import '../../models/activity.dart';
 import '../../models/trip.dart';
@@ -9,6 +10,7 @@ import '../../services/activity_repository.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/sign_in_prompt.dart';
 import 'activity_sheets.dart';
+import '../../kit/widgets.dart';
 
 /// On the trip details screen: what travellers say today (reports and
 /// "I'll join"), and fares they paid. Everyone can see it; reporting needs
@@ -67,7 +69,11 @@ class _TripActivitySectionState extends State<TripActivitySection> {
         if (runsToday)
           _Box(
             title: s.travellersToday,
-            children: [_reportsView(s), const Divider(height: 24), _joinsView(s)],
+            children: [
+              _reportsView(s),
+              const Divider(height: 24),
+              _joinsView(s),
+            ],
           ),
         _Box(title: s.faresPaid, children: [_faresView(s)]),
       ],
@@ -100,10 +106,12 @@ class _TripActivitySectionState extends State<TripActivitySection> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.tonalIcon(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
                 icon: const Icon(Icons.record_voice_over_outlined),
-                label: Text(myReport == null ? s.reportButton : s.changeMyReport),
+                label: Text(
+                  myReport == null ? s.reportButton : s.changeMyReport,
+                ),
                 onPressed: () => _withUser(
                   (uid) => showReportSheet(
                     context,
@@ -140,9 +148,14 @@ class _TripActivitySectionState extends State<TripActivitySection> {
             if (sum.totalPeople == 0)
               Text(s.noJoinsYet)
             else ...[
-              Text(s.joiningCount(sum.totalPeople), style: theme.textTheme.titleSmall),
               Text(
-                sum.byPlace.entries.map((e) => '${e.key} ${e.value}').join(' · '),
+                s.joiningCount(sum.totalPeople),
+                style: theme.textTheme.titleSmall,
+              ),
+              Text(
+                sum.byPlace.entries
+                    .map((e) => '${e.key} ${e.value}')
+                    .join(' · '),
               ),
               if (sum.sharedGroups > 0)
                 Text(
@@ -161,8 +174,8 @@ class _TripActivitySectionState extends State<TripActivitySection> {
                 style: theme.textTheme.bodySmall,
               ),
             Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.tonalIcon(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
                 icon: const Icon(Icons.group_add_outlined),
                 label: Text(myJoin == null ? s.joinButton : s.changeJoin),
                 onPressed: () => _withUser(
@@ -205,8 +218,8 @@ class _TripActivitySectionState extends State<TripActivitySection> {
               ),
             const SizedBox(height: 8),
             Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.tonalIcon(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
                 icon: const Icon(Icons.currency_rupee),
                 label: Text(myFare == null ? s.reportFare : s.changeMyFare),
                 onPressed: () => _withUser(
@@ -286,20 +299,16 @@ class _Box extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SectionTitle(title),
+      Panel(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            ...children,
-          ],
+          children: children,
         ),
       ),
-    );
-  }
+    ],
+  );
 }

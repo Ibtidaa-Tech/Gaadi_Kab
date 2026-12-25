@@ -25,9 +25,15 @@ class AccountDeletionService {
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  /// Deletes everything belonging to [uid] and signs out.
-  /// Returns how many documents were removed, for the confirmation message.
-  Future<int> deleteEverything(String uid) async {
+  /// Deletes everything belonging to [uid], then the sign-in itself.
+  /// Returns how many documents were removed, or null if the person backed
+  /// out of confirming who they are.
+  Future<int?> deleteEverything(String uid) async {
+    // Google asks for a fresh sign-in before an account can be deleted. Asked
+    // first, so nothing is half done if the person changes their mind.
+    final user = await AuthService.instance.signInWithGoogle();
+    if (user == null) return null;
+    if (user.uid != uid) throw StateError('Sign in with the same account.');
     var removed = 0;
 
     // 1. The person's own trips, each with its traveller activity.
@@ -49,7 +55,27 @@ class AccountDeletionService {
       );
     }
 
-    // 3. Complaints they filed about other people's listings (round 6).
+    // 3. Their word on other people's timings. The count on the route goes
+    // down with it, in the same step, as firestore.rules asks.
+    final words = await _db
+        .collectionGroup('confirms')
+        .where('uid', isEqualTo: uid)
+        .get();
+    for (final word in words.docs) {
+      final trip = word.reference.parent.parent!;
+      final batch = _db.batch()..delete(word.reference);
+      if ((await trip.get()).exists) {
+        final field = word.data()['ok'] == true ? 'okCount' : 'wrongCount';
+        batch.update(trip, {field: FieldValue.increment(-1)});
+      }
+      await batch.commit();
+      removed++;
+    }
+    removed += await _deleteQuery(
+      _db.collectionGroup('fixes').where('uid', isEqualTo: uid),
+    );
+
+    // 4. Complaints they filed about other people's listings.
     // A complaint carries their uid, so it is their data and goes with the
     // account. Complaints other people filed about their listings are not
     // theirs to delete, and stay.
@@ -57,13 +83,17 @@ class AccountDeletionService {
       _db.collection('complaints').where('uid', isEqualTo: uid),
     );
 
-    // 4. Driver profile and the private contact record under it.
+    // 5. Driver profile and the phone number under it. A blocked profile
+    // stays, so that blocking cannot be undone by signing up again.
+    final driver = _db.collection('drivers').doc(uid);
+    final profile = await driver.get();
     removed += await _deleteRefs([
-      _db.collection('drivers').doc(uid).collection('private').doc('contact'),
-      _db.collection('drivers').doc(uid),
+      if (profile.exists) driver.collection('private').doc('contact'),
+      if (profile.exists && profile.data()?['status'] == 'active') driver,
       _db.collection('consents').doc(uid),
     ]);
 
+    await user.delete();
     await AuthService.instance.signOut();
     return removed;
   }
@@ -80,7 +110,9 @@ class AccountDeletionService {
     return removed;
   }
 
-  Future<int> _deleteRefs(List<DocumentReference<Map<String, dynamic>>> refs) async {
+  Future<int> _deleteRefs(
+    List<DocumentReference<Map<String, dynamic>>> refs,
+  ) async {
     if (refs.isEmpty) return 0;
     final batch = _db.batch();
     for (final ref in refs) {

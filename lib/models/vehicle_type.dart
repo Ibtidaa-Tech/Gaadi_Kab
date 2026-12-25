@@ -1,29 +1,59 @@
+import 'package:flutter/material.dart';
+
 import '../l10n/strings.dart';
 
-/// Vehicle categories. The `value` strings are stored in Firestore and
-/// checked by firestore.rules (function vehicleTypes) - keep both in sync.
-///
-/// Round 1 lists motor vehicles that carry passengers on a permit.
-/// Not listed yet: boats/ferries, cycle rickshaws, bike taxis.
+/// Vehicle kinds. The names are stored in Firestore and checked by
+/// firestore.rules (vehicleTypes) - keep both in step.
 enum VehicleType {
-  bus('bus', 'Bus / minibus', 'बस / मिनी बस', 40),
-  jeep('jeep', 'Shared jeep (Sumo, Bolero, trekker)', 'शेयर जीप (सूमो, बोलेरो, ट्रेकर)', 10),
-  van('van', 'Van (Magic, Vikram, Winger)', 'वैन (मैजिक, विक्रम, विंगर)', 8),
-  auto('auto', 'Auto / tempo', 'ऑटो / टेम्पो', 6),
-  erickshaw('erickshaw', 'E-rickshaw / toto', 'ई-रिक्शा / टोटो', 5),
-  other('other', 'Other', 'अन्य', 6);
+  bus(Icons.directions_bus, 'Bus', 'बस', 'بس', 40),
+  minibus(Icons.airport_shuttle, 'Minibus', 'मिनी बस', 'منی بس', 20),
+  jeep(
+    Icons.directions_car,
+    'Shared jeep (Sumo, Bolero, trekker)',
+    'शेयर जीप (सूमो, बोलेरो, ट्रेकर)',
+    'شیئر جیپ (سومو، بولیرو، ٹریکر)',
+    10,
+  ),
+  van(
+    Icons.airport_shuttle,
+    'Van (Magic, Winger, Eeco)',
+    'वैन (मैजिक, विंगर, ईको)',
+    'وین (میجک، ونگر، ایکو)',
+    8,
+  ),
+  taxi(Icons.local_taxi, 'Shared taxi', 'शेयर टैक्सी', 'شیئر ٹیکسی', 4),
+  auto(Icons.electric_rickshaw, 'Shared auto', 'शेयर ऑटो', 'شیئر آٹو', 3),
+  tempo(
+    Icons.electric_rickshaw,
+    'Tempo, Vikram',
+    'टेम्पो, विक्रम',
+    'ٹیمپو، وکرم',
+    8,
+  ),
+  erickshaw(
+    Icons.electric_rickshaw,
+    'E-rickshaw, toto',
+    'ई-रिक्शा, टोटो',
+    'ای رکشا، ٹوٹو',
+    4,
+  ),
+  train(Icons.train, 'Train', 'ट्रेन', 'ٹرین', 80),
+  ferry(Icons.directions_boat, 'Ferry, boat', 'फ़ेरी, नाव', 'فیری، کشتی', 30),
+  other(Icons.commute, 'Something else', 'कुछ और', 'کچھ اور', 6);
 
-  const VehicleType(this.value, this.labelEn, this.labelHi, this.defaultSeats);
+  const VehicleType(this.icon, this.en, this.hi, this.ur, this.defaultSeats);
 
-  final String value;
-  final String labelEn;
-  final String labelHi;
+  final IconData icon;
+  final String en, hi, ur;
   final int defaultSeats;
 
-  String label(S s) => s.isHindi ? labelHi : labelEn;
+  String get value => name;
+  String label(S s) => switch (s.lang) {
+    AppLang.en => en,
+    AppLang.hi => hi,
+    AppLang.ur => ur,
+  };
 
-  static VehicleType fromValue(String? value) => VehicleType.values.firstWhere(
-    (t) => t.value == value,
-    orElse: () => VehicleType.other,
-  );
+  static VehicleType fromValue(String? value) =>
+      VehicleType.values.asNameMap()[value] ?? VehicleType.other;
 }

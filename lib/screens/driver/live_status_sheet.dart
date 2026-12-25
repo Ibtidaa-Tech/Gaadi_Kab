@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/strings.dart';
+import '../../logic/clock.dart';
 import '../../logic/schedule.dart';
 import '../../models/live_status.dart';
 import '../../models/trip.dart';
@@ -154,7 +155,7 @@ class _LiveStatusSheetState extends State<_LiveStatusSheet> {
             if (_state == LiveState.rescheduled) ...[
               const SizedBox(height: 16),
               Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: OutlinedButton.icon(
                   onPressed: _pickTime,
                   icon: const Icon(Icons.schedule),
